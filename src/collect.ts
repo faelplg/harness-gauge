@@ -1,11 +1,13 @@
-import { antigravity } from "./adapters/antigravity.ts";
 import { claude } from "./adapters/claude.ts";
 import { codex } from "./adapters/codex.ts";
-import { copilot } from "./adapters/copilot.ts";
-import { cursor } from "./adapters/cursor.ts";
 import { UnavailableError, type Adapter, type CollectOptions, type HarnessId, type HarnessReport } from "./types.ts";
 
-export const adapters: Adapter[] = [copilot, codex, claude, antigravity, cursor];
+/**
+ * The v1 build collects only Claude Code and Codex, in pill order. The Copilot,
+ * Antigravity and Cursor adapters stay in src/adapters/ for v1.1 but are not
+ * collected, so they read nothing.
+ */
+export const adapters: Adapter[] = [claude, codex];
 
 const TIMEOUT_MS = 12_000;
 const STALE_AFTER_HOURS = 1;

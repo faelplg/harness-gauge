@@ -725,7 +725,7 @@ describe("cursor", () => {
     } }, period: {}, grants: { grants: [{ ...grant, remainingCents: 0 }] }, now });
     const report: HarnessReport = { ...parsed, harness: "cursor", name: "Cursor", short: "CU" };
     expect(worstPct(report)).toBe(99);
-    expect(evaluateAlerts([report], {}).alerts.map(a => a.body)).toEqual(["Extra crossed 95%."]);
+    expect(evaluateAlerts([report], {}).alerts.map(a => a.body)).toEqual(["Cursor at 99%"]);
     const onlyExtra = { ...report, windows: report.windows.filter(w => w.id !== "plan") };
     expect(worstPct(onlyExtra)).toBe(99);
     const onlyCredits = { ...report, windows: report.windows.filter(w => w.id === "credits") };
@@ -743,10 +743,10 @@ describe("cursor", () => {
     });
     const first = evaluateAlerts([report(800)], {});
     expect(worstPct(report(800))).toBe(80);
-    expect(first.alerts.map(a => a.body)).toEqual(["Extra crossed 80%."]);
+    expect(first.alerts.map(a => a.body)).toEqual(["Cursor at 80%"]);
     const repeated = evaluateAlerts([report(900)], first.next);
     expect(repeated.alerts).toEqual([]);
-    expect(evaluateAlerts([report(950)], repeated.next).alerts.map(a => a.body)).toEqual(["Extra crossed 95%."]);
+    expect(evaluateAlerts([report(950)], repeated.next).alerts.map(a => a.body)).toEqual(["Cursor at 95%"]);
     expect(worstPct({ ...report(0), windows: [{ id: "extra", label: "Extra", usedPct: null }] })).toBeUndefined();
   });
 
@@ -899,35 +899,15 @@ describe("cursor", () => {
     }
   });
 
-  test("the collector fails soft when no Cursor session exists", async () => {
-    const home = await mkdtemp(join(tmpdir(), "quota-pill-cursor-empty-"));
-    try {
-      // HOME does not isolate the macOS Keychain. Stub security as well.
-      const tools = join(home, "tools");
-      await mkdir(tools);
-      await writeFile(join(tools, "security"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-      const cli = join(import.meta.dir, "..", "src", "cli.ts");
-      const child = Bun.spawn([process.execPath, cli, "--only", "cursor", "--no-alerts"], {
-        env: {
-          ...Bun.env,
-          HOME: home,
-          XDG_CONFIG_HOME: join(home, "xdg-config"),
-          APPDATA: join(home, "appdata"),
-          PATH: tools,
-        },
-        stdout: "pipe",
-      });
-      const [report] = JSON.parse(await new Response(child.stdout).text()) as HarnessReport[];
-      expect(report).toMatchObject({
-        harness: "cursor",
-        short: "CU",
-        status: "unavailable",
-        windows: [],
-      });
-      expect(report!.message).toContain("No Cursor session found");
-    } finally {
-      await rm(home, { recursive: true, force: true });
-    }
+  test("the v1 collector does not offer Cursor", async () => {
+    const cli = join(import.meta.dir, "..", "src", "cli.ts");
+    const child = Bun.spawn([process.execPath, cli, "--only", "cursor", "--no-alerts"], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(await child.exited).toBe(2);
+    expect(await new Response(child.stdout).text()).toBe("");
+    expect(await new Response(child.stderr).text()).toContain("claude, codex");
   });
 });
 
@@ -940,18 +920,37 @@ describe("alerts", () => {
     windows: [{ id: "five_hour", label: "5h", usedPct, resetsAt }],
   });
 
-  test("notifies once per threshold and re-arms on a new reset cycle", () => {
-    const first = evaluateAlerts([report(82)], {});
-    expect(first.alerts.map((a) => a.body)).toEqual(["5h crossed 80%."]);
+  const at = new Date("2026-10-10T03:20:00Z");
 
-    const jittered = evaluateAlerts([report(85, new Date("2026-10-10T05:30:00.301Z"))], first.next);
+  test("notifies once per threshold per window and re-arms on a new window", () => {
+    const first = evaluateAlerts([report(82)], {}, at);
+    expect(first.alerts).toEqual([{ title: "▲ Claude Code", body: "Claude Code at 82% · resets in 2h 10m" }]);
+
+    // The next evaluation of the same window repeats nothing, even with reset jitter.
+    expect(evaluateAlerts([report(82)], first.next, at).alerts).toEqual([]);
+    const jittered = evaluateAlerts([report(85, new Date("2026-10-10T05:30:00.301Z"))], first.next, at);
     expect(jittered.alerts).toEqual([]);
 
-    const critical = evaluateAlerts([report(96)], jittered.next);
-    expect(critical.alerts.map((a) => a.body)).toEqual(["5h crossed 95%."]);
+    const critical = evaluateAlerts([report(96)], jittered.next, at);
+    expect(critical.alerts).toEqual([{ title: "■ Claude Code", body: "Claude Code at 96% · resets in 2h 10m" }]);
+    expect(evaluateAlerts([report(99)], critical.next, at).alerts).toEqual([]);
 
-    const nextCycle = evaluateAlerts([report(81, new Date("2026-10-10T10:30:00Z"))], critical.next);
-    expect(nextCycle.alerts).toHaveLength(1);
+    const nextWindow = evaluateAlerts([report(81, new Date("2026-10-10T10:30:00Z"))], critical.next, at);
+    expect(nextWindow.alerts.map((a) => a.title)).toEqual(["▲ Claude Code"]);
+  });
+
+  test("leaves the reset out when the source has no reset time", () => {
+    const noReset: HarnessReport = { ...report(80), windows: [{ id: "five_hour", label: "5h", usedPct: 80 }] };
+    expect(evaluateAlerts([noReset], {}, at).alerts).toEqual([{ title: "▲ Claude Code", body: "Claude Code at 80%" }]);
+  });
+
+  test("alerts at 80 and 95 but not at 79", () => {
+    const titles = (pct: number) => evaluateAlerts([report(pct)], {}, at).alerts.map((a) => a.title);
+    expect(titles(79)).toEqual([]);
+    expect(titles(79.9)).toEqual([]);
+    expect(titles(80)).toEqual(["▲ Claude Code"]);
+    expect(titles(94.9)).toEqual(["▲ Claude Code"]);
+    expect(titles(95)).toEqual(["■ Claude Code"]);
   });
 
   test("notifies once when a stale weekly reading crossed 95%", () => {
@@ -960,9 +959,9 @@ describe("alerts", () => {
       status: "stale",
       windows: [{ id: "seven_day", label: "Week", usedPct: 96, resetsAt: new Date("2026-10-16T14:00:00Z") }],
     };
-    const first = evaluateAlerts([stale], {});
-    expect(first.alerts.map((alert) => alert.body)).toEqual(["Week crossed 95%."]);
-    expect(evaluateAlerts([stale], first.next).alerts).toEqual([]);
+    const first = evaluateAlerts([stale], {}, at);
+    expect(first.alerts).toEqual([{ title: "■ Claude Code", body: "Claude Code at 96% · resets in 6d 10h" }]);
+    expect(evaluateAlerts([stale], first.next, at).alerts).toEqual([]);
   });
 
   test("keeps state for sources left out of a partial refresh", () => {

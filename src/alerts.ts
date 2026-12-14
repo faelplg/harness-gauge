@@ -1,8 +1,9 @@
 import { cachePath, readJson, writeJson } from "./cache.ts";
 import { exec } from "./exec.ts";
+import { formatDuration, formatPct, GLYPHS, stateForPct, THRESHOLDS } from "./state.ts";
 import type { HarnessReport } from "./types.ts";
 
-export const THRESHOLDS = [80, 95] as const;
+export { THRESHOLDS };
 
 /** Highest threshold already notified, per harness window and reset cycle. */
 export type AlertState = Record<string, number>;
@@ -18,7 +19,7 @@ function cycleKey(harness: string, windowId: string, resetsAt?: Date): string {
   return `${harness}:${windowId}:${bucket}`;
 }
 
-export function evaluateAlerts(reports: HarnessReport[], previous: AlertState) {
+export function evaluateAlerts(reports: HarnessReport[], previous: AlertState, now = new Date()) {
   const next: AlertState = {};
   const alerts: Alert[] = [];
   // A partial refresh must not forget what was notified for the other sources.
@@ -43,14 +44,24 @@ export function evaluateAlerts(reports: HarnessReport[], previous: AlertState) {
       const crossed = THRESHOLDS.filter((t) => usedPct >= t).at(-1) ?? 0;
       next[key] = Math.max(notified, crossed);
       if (crossed > notified) {
-        alerts.push({
-          title: `${report.name}: ${Math.round(usedPct)}% used`,
-          body: `${window.label} crossed ${crossed}%.`,
-        });
+        alerts.push(formatAlert(report.name, usedPct, window.resetsAt, now));
       }
     }
   }
   return { alerts, next };
+}
+
+/**
+ * Title "▲ Claude Code", body "Claude Code at 82% · resets in 2h 10m". The
+ * reset part appears only when the source reports a future reset.
+ */
+export function formatAlert(name: string, usedPct: number, resetsAt: Date | undefined, now: Date): Alert {
+  const untilReset = resetsAt ? resetsAt.getTime() - now.getTime() : NaN;
+  const reset = untilReset > 0 ? ` · resets in ${formatDuration(untilReset)}` : "";
+  return {
+    title: `${GLYPHS[stateForPct(usedPct)]} ${name}`,
+    body: `${name} at ${formatPct(usedPct)}${reset}`,
+  };
 }
 
 export function stateFile(): string {
