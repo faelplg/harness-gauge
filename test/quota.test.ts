@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import { platform, tmpdir } from "node:os";
 import { join } from "node:path";
 import { snapshotPath } from "../plugins/quota-pill/hooks/snapshot.ts";
@@ -15,7 +15,7 @@ import {
   readIdeAccessToken,
   sessionCookie,
 } from "../src/adapters/cursor.ts";
-import { evaluateAlerts } from "../src/alerts.ts";
+import { deliverAlerts, evaluateAlerts, loadState, saveState, type Alert } from "../src/alerts.ts";
 import { worstPct, type HarnessId, type HarnessReport } from "../src/types.ts";
 
 const now = new Date("2026-10-10T03:00:00Z");
@@ -962,6 +962,83 @@ describe("alerts", () => {
     const first = evaluateAlerts([stale], {}, at);
     expect(first.alerts).toEqual([{ title: "■ Claude Code", body: "Claude Code at 96% · resets in 6d 10h" }]);
     expect(evaluateAlerts([stale], first.next, at).alerts).toEqual([]);
+  });
+
+  test("reset jitter across a bucket boundary does not re-alert", () => {
+    const first = evaluateAlerts([report(82, new Date("2026-10-10T05:34:59.999Z"))], {}, at);
+    expect(first.alerts).toHaveLength(1);
+    const jittered = evaluateAlerts([report(83, new Date("2026-10-10T05:35:00.001Z"))], first.next, at);
+    expect(jittered.alerts).toEqual([]);
+    const back = evaluateAlerts([report(84, new Date("2026-10-10T05:34:59.998Z"))], jittered.next, at);
+    expect(back.alerts).toEqual([]);
+  });
+
+  test("reads alert state written with the old keys", () => {
+    const old = { "claude:five_hour:2986017": 80 }; // Math.round(05:30:00.112Z / 10 min), as written before
+    expect(evaluateAlerts([report(85)], old, at).alerts).toEqual([]);
+    expect(evaluateAlerts([report(96)], old, at).alerts.map((a) => a.title)).toEqual(["■ Claude Code"]);
+  });
+
+  test("a window missing from a good report keeps its history until it resets", () => {
+    const week = { id: "seven_day", label: "Week", usedPct: 10, resetsAt: new Date("2026-10-16T14:00:00Z") };
+    const both: HarnessReport = { ...report(82), windows: [...report(82).windows, week] };
+    const first = evaluateAlerts([both], {}, at);
+    expect(first.alerts).toHaveLength(1);
+    const withoutFiveHour = evaluateAlerts([{ ...both, windows: [week] }], first.next, at);
+    expect(withoutFiveHour.alerts).toEqual([]);
+    expect(evaluateAlerts([both], withoutFiveHour.next, at).alerts).toEqual([]);
+    // Once that window has reset, its history is dropped.
+    const later = new Date("2026-10-10T06:00:00Z");
+    expect(Object.keys(evaluateAlerts([{ ...both, windows: [week] }], first.next, later).next))
+      .toEqual(["claude:seven_day:2986932"]);
+  });
+
+  test("a jump from 79 to 96 sends one critical notification", () => {
+    const quiet = evaluateAlerts([report(79)], {}, at);
+    expect(quiet.alerts).toEqual([]);
+    const jump = evaluateAlerts([report(96)], quiet.next, at);
+    expect(jump.alerts).toEqual([{ title: "■ Claude Code", body: "Claude Code at 96% · resets in 2h 10m" }]);
+    expect(evaluateAlerts([report(97)], jump.next, at).alerts).toEqual([]);
+  });
+
+  test("Codex alerts name Codex", () => {
+    const codex: HarnessReport = {
+      harness: "codex", name: "Codex", short: "CX", status: "ok",
+      windows: [{ id: "primary", label: "5h", usedPct: 81, resetsAt: new Date("2026-10-10T03:45:00Z") }],
+    };
+    const first = evaluateAlerts([codex], {}, at);
+    expect(first.alerts).toEqual([{ title: "▲ Codex", body: "Codex at 81% · resets in 25m" }]);
+    expect(evaluateAlerts([codex], first.next, at).alerts).toEqual([]);
+  });
+
+  test("a threshold counts as notified only when the notification was delivered", async () => {
+    const sent: Alert[] = [];
+    const failing = async () => false;
+    const failed = await deliverAlerts([report(82)], {}, at, failing);
+    expect(failed).toEqual({});
+    const thrown = await deliverAlerts([report(82)], {}, at, async () => { throw new Error("osascript missing"); });
+    expect(thrown).toEqual({});
+
+    const ok = await deliverAlerts([report(82)], failed, at, async (a) => (sent.push(a), true));
+    expect(sent.map((a) => a.title)).toEqual(["▲ Claude Code"]);
+    // A failed critical keeps the earlier warn record, so only the critical is retried.
+    const failedCritical = await deliverAlerts([report(96)], ok, at, failing);
+    expect(failedCritical).toEqual(ok);
+    await deliverAlerts([report(96)], failedCritical, at, async (a) => (sent.push(a), true));
+    expect(sent.map((a) => a.title)).toEqual(["▲ Claude Code", "■ Claude Code"]);
+  });
+
+  test("saves alert state atomically, leaving no temp files", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "quota-pill-alerts-"));
+    try {
+      const path = join(dir, "alerts.json");
+      await saveState({ "claude:five_hour:1": 80 }, path);
+      await saveState({ "claude:five_hour:1": 95 }, path);
+      expect(await loadState(path)).toEqual({ "claude:five_hour:1": 95 });
+      expect(await readdir(dir)).toEqual(["alerts.json"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   test("keeps state for sources left out of a partial refresh", () => {
