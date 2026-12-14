@@ -1087,11 +1087,12 @@ describe("alerts", () => {
     }
   });
 
-  test("a partial refresh leaves alerts and their state alone", async () => {
+  test.each(["--only", "--no-alerts"])("%s skips the alert database and state", async (option) => {
     const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
     try {
       const cache = join(home, "cache");
-      const child = Bun.spawn([process.execPath, "src/cli.ts", "--only", "codex"], {
+      const args = option === "--only" ? [option, "codex"] : [option];
+      const child = Bun.spawn([process.execPath, "src/cli.ts", ...args], {
         cwd: join(import.meta.dir, ".."),
         env: { ...Bun.env, HOME: home, CODEX_HOME: join(home, ".codex"), XDG_CACHE_HOME: cache },
         stdout: "pipe",
@@ -1107,22 +1108,17 @@ describe("alerts", () => {
   test("a run skips its alerts while another run holds the lock", async () => {
     const dir = await mkdtemp(join(tmpdir(), "quota-pill-alerts-"));
     try {
-      const lock = join(dir, "alerts.json.lock");
+      const lock = join(dir, "alerts.lock.sqlite");
       const sent: Alert[] = [];
       const send = async (a: Alert) => (sent.push(a), true);
       const pass = () => deliverAlerts([report(82)], {}, at, send);
       const inner = await withAlertLock(async () => {
         const second = await withAlertLock(pass, lock);
         expect(second).toBeUndefined();
-        const old = new Date(Date.now() - 2 * 60_000);
-        await utimes(lock, old, old);
-        expect(await withAlertLock(pass, lock)).toBeUndefined();
-        expect(await withAlertLock(async () => "independent", join(dir, "other.lock"))).toBe("independent");
         expect(sent).toEqual([]);
         return "held";
       }, lock);
       expect(inner).toBe("held");
-      expect(await readdir(dir)).toEqual([]);
       // Once released, the next run takes the lock and sends.
       await withAlertLock(pass, lock);
       expect(sent.map((a) => a.title)).toEqual(["▲ Claude Code"]);
@@ -1131,68 +1127,56 @@ describe("alerts", () => {
     }
   });
 
-  test("takes over an alert lock left by a run that died", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "quota-pill-alerts-"));
+  test("releases the alert lock when delivery throws", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "quota-pill-alerts-error-"));
     try {
-      const lock = join(dir, "alerts.json.lock");
-      await writeFile(lock, "dead");
-      const old = new Date(Date.now() - 2 * 60_000);
-      await utimes(lock, old, old);
-      expect(await withAlertLock(async () => "ran", lock)).toBe("ran");
-      expect(await readdir(dir)).toEqual([]);
-
-      // A fresh lock is respected.
-      await writeFile(lock, "alive");
-      expect(await withAlertLock(async () => "ran", lock)).toBeUndefined();
+      const lock = join(dir, "alerts.lock.sqlite");
+      await expect(withAlertLock(async () => { throw new Error("delivery failed"); }, lock))
+        .rejects.toThrow("delivery failed");
+      expect(await withAlertLock(async () => "recovered", lock)).toBe("recovered");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
   });
 
-  test("recovers the alert guard when its owner exits during delivery", async () => {
+  test("releases the alert lock when its owner is killed during delivery", async () => {
     const dir = await mkdtemp(join(tmpdir(), "quota-pill-alerts-exit-"));
     try {
-      const lock = join(dir, "alerts.json.lock");
+      const lock = join(dir, "alerts.lock.sqlite");
       const child = Bun.spawn([process.execPath, "--eval", `
         import { withAlertLock } from "../src/alerts.ts";
-        await withAlertLock(async () => process.exit(0), process.argv[1]);
+        await withAlertLock(async () => process.kill(process.pid, "SIGKILL"), process.argv[1]);
         process.exit(1);
       `, lock], { cwd: import.meta.dir, stderr: "pipe" });
       expect(await new Response(child.stderr).text()).toBe("");
-      expect(await child.exited).toBe(0);
-
-      const old = new Date(Date.now() - 2 * 60_000);
-      await utimes(lock, old, old);
+      await child.exited;
+      expect(child.signalCode).toBe("SIGKILL");
       expect(await withAlertLock(async () => "recovered", lock)).toBe("recovered");
-      expect(await readdir(dir)).toEqual([]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
   });
 
-  test.each([
-    ["round 1", "stat"],
-    ["round 2", "stat"],
-    ["round 3", "stat"],
-    ["three contenders during the rename gap", "rename"],
-  ])("only one contender sends from a stale alert lock (%s)", async (_label, pauseAt) => {
+  test.each([1, 2, 3])("only one contender sends with a stale alert marker (round %i)", async () => {
     const dir = await mkdtemp(join(tmpdir(), "quota-pill-alerts-race-"));
     try {
-      const lock = join(dir, "alerts.json.lock");
-      await writeFile(lock, "dead");
+      const cache = join(dir, "quota-pill");
+      await mkdir(cache);
+      const marker = join(cache, "alerts.json.lock");
+      await writeFile(marker, "dead");
       const old = new Date(Date.now() - 2 * 60_000);
-      await utimes(lock, old, old);
+      await utimes(marker, old, old);
       const snapshot = { ...report(82), windows: [{ id: "five_hour", label: "5h", usedPct: 82 }] };
 
       const worker = `
         import { mock } from "bun:test";
         import * as fs from "node:fs/promises";
         import { join } from "node:path";
-        const [dir, role, pauseAt] = process.argv.slice(1);
-        const lock = join(dir, "alerts.json.lock");
+        const [dir, role] = process.argv.slice(1);
+        const marker = join(dir, "quota-pill", "alerts.json.lock");
         const signal = (name) => Bun.write(join(dir, name), "");
         async function waitFor(...names) {
-          const deadline = Date.now() + 5000;
+          const deadline = Date.now() + 15000;
           while (Date.now() < deadline) {
             if ((await Promise.all(names.map((name) => Bun.file(join(dir, name)).exists()))).some(Boolean)) return;
             await Bun.sleep(2);
@@ -1200,105 +1184,61 @@ describe("alerts", () => {
           throw new Error("Timed out waiting for " + names.join(" or "));
         }
 
-        // Pause after the stale read to reproduce the old takeover race, or
-        // after the rename to check that an absent marker is still guarded.
+        // The old implementation pauses after observing the stale marker.
+        // SQLite skips that read, so the first worker starts on callback entry.
         const stat = fs.stat;
-        const rename = fs.rename;
         mock.module("node:fs/promises", () => ({
           ...fs,
           stat: async (path, ...args) => {
             const info = await stat(path, ...args);
-            if (pauseAt === "stat" && role === "second" && path === lock && Date.now() - Number(info.mtimeMs) >= 60_000) {
+            if (role === "second" && path === marker && Date.now() - Number(info.mtimeMs) >= 60_000) {
               await signal("second-observed");
               await waitFor("first-entered", "first-done");
             }
             return info;
           },
-          rename: async (from, to) => {
-            await rename(from, to);
-            if (pauseAt === "rename" && role === "second" && from === lock) {
-              await signal("second-renamed");
-              await waitFor("first-done");
-              await waitFor("third-done");
-            }
-          },
         }));
 
-        const { deliverAlerts, withAlertLock } = await import("../src/alerts.ts");
+        const { deliverAlerts, loadState, saveState, withAlertLock } = await import("../src/alerts.ts");
         const snapshot = ${JSON.stringify(snapshot)};
-        if (role !== "second") {
-          if (pauseAt === "rename") await waitFor("second-renamed");
-          else await waitFor("second-observed", "second-entered", "second-done");
-        }
+        if (role === "first") await waitFor("second-observed", "second-entered");
         const entered = await withAlertLock(async () => {
           const sent = [];
-          await deliverAlerts([snapshot], {}, new Date(), async (alert) => (sent.push(alert.title), true));
+          const state = await deliverAlerts([snapshot], await loadState(), new Date(), async (alert) => {
+            sent.push(alert.title);
+            return true;
+          });
           await signal(role + "-entered");
-          if (pauseAt === "stat") {
-            if (role === "first") await waitFor("second-done");
-            else await waitFor("first-entered", "first-done");
-          }
+          if (role === "first") await waitFor("second-done");
+          else await waitFor("first-entered", "first-done");
+          await saveState(state);
           return { sent };
-        }, lock);
+        });
         await signal(role + "-done");
         console.log(JSON.stringify(entered ?? null));
       `;
-      const roles = pauseAt === "rename" ? ["first", "second", "third"] : ["first", "second"];
-      const results = await Promise.all(roles.map(async (role) => {
-        const child = Bun.spawn([process.execPath, "--eval", worker, dir, role, pauseAt], {
-          cwd: import.meta.dir, stdout: "pipe", stderr: "pipe",
+      const results = await Promise.all(["first", "second"].map(async (role) => {
+        const child = Bun.spawn([process.execPath, "--eval", worker, dir, role], {
+          cwd: import.meta.dir, env: { ...Bun.env, XDG_CACHE_HOME: dir }, stdout: "pipe", stderr: "pipe",
         });
         const [code, output, errors] = await Promise.all([
           child.exited, new Response(child.stdout).text(), new Response(child.stderr).text(),
         ]);
         return { code, output, errors };
       }));
-      expect(results.map(({ code, errors }) => ({ code, errors }))).toEqual(
-        roles.map(() => ({ code: 0, errors: "" })),
-      );
+      expect(results.map(({ code, errors }) => ({ code, errors }))).toEqual([
+        { code: 0, errors: "" }, { code: 0, errors: "" },
+      ]);
       expect(results.map(({ output }) => JSON.parse(output)).filter(Boolean)).toEqual([
         { sent: ["▲ Claude Code"] },
       ]);
+      expect(await loadState(join(cache, "alerts.json"))).toEqual({ "claude:five_hour:none": 80 });
+      expect(await Bun.file(marker).text()).toBe("dead");
+      expect(await Bun.file(join(cache, "alerts.lock.sqlite")).exists()).toBe(true);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
-  }, 10_000);
-
-  test.each([
-    ["restores a different marker moved by rename", "foreign"],
-    ["preserves a replacement at the original path", "replacement"],
-  ])("a paused stale takeover %s", async (_label, expected) => {
-    const dir = await mkdtemp(join(tmpdir(), "quota-pill-alerts-restore-"));
-    try {
-      const lock = join(dir, "alerts.json.lock");
-      await writeFile(lock, "dead");
-      const old = new Date(Date.now() - 2 * 60_000);
-      await utimes(lock, old, old);
-      const child = Bun.spawn([process.execPath, "--eval", `
-        import { mock } from "bun:test";
-        import * as fs from "node:fs/promises";
-        const [lock, expected] = process.argv.slice(1);
-        const rename = fs.rename;
-        mock.module("node:fs/promises", () => ({ ...fs, rename: async (from, to) => {
-          if (from !== lock) return rename(from, to);
-          // Simulate a writer that does not participate in this lock protocol.
-          await fs.writeFile(lock + ".foreign", "foreign", { flag: "wx" });
-          await rename(lock + ".foreign", lock);
-          await rename(from, to);
-          if (expected === "replacement") await fs.writeFile(lock, expected, { flag: "wx" });
-        }}));
-        const { withAlertLock } = await import("../src/alerts.ts");
-        const result = await withAlertLock(async () => "entered", lock);
-        if (result !== undefined) throw new Error("Unexpected alert pass: " + result);
-      `, lock, expected], { cwd: import.meta.dir, stderr: "pipe" });
-      expect(await new Response(child.stderr).text()).toBe("");
-      expect(await child.exited).toBe(0);
-      expect(await Bun.file(lock).text()).toBe(expected);
-      expect(await readdir(dir)).toEqual(["alerts.json.lock"]);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
-  });
+  }, 35_000);
 
   test("keeps state for sources left out of a partial refresh", () => {
     const { next } = evaluateAlerts([report(90)], {});

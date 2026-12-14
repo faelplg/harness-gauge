@@ -1,6 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { link, mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { mkdir } from "node:fs/promises";
+import { dirname } from "node:path";
 import { cachePath, readJson, writeJson } from "./cache.ts";
 import { exec } from "./exec.ts";
 import { formatAge, formatDuration, formatPct, GLYPHS, stateForPct, THRESHOLDS } from "./state.ts";
@@ -161,134 +160,31 @@ export async function saveState(state: AlertState, path = stateFile()): Promise<
   await writeJson(path, state);
 }
 
-/** A leftover marker can be reclaimed after this long. */
-const LOCK_STALE_MS = 60_000;
-
-function hasCode(error: unknown, ...codes: string[]): boolean {
-  return codes.includes((error as NodeJS.ErrnoException).code ?? "");
-}
-
-async function releaseGuard(guard: string, owner: string): Promise<void> {
-  await rm(join(guard, owner), { force: true });
-  try {
-    // A new owner may already have published its nonempty directory.
-    await rmdir(guard);
-  } catch (error) {
-    if (!hasCode(error, "ENOENT", "ENOTEMPTY", "EEXIST")) throw error;
-  }
-}
-
-function guardOwnerDied(owner: string): boolean {
-  const match = /^([1-9]\d*)-[0-9a-f-]{36}$/.exec(owner);
-  if (!match) return false;
-  try {
-    process.kill(Number(match[1]), 0);
-    return false;
-  } catch (error) {
-    return hasCode(error, "ESRCH");
-  }
-}
-
-/** Publishes the owner atomically. A rename cannot replace a nonempty guard. */
-async function claimGuard(guard: string, owner: string): Promise<boolean> {
-  const candidate = `${guard}-${owner}`;
-  await mkdir(candidate);
-  let installed = false;
-  try {
-    await writeFile(join(candidate, owner), "", { flag: "wx" });
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        await rename(candidate, guard);
-        installed = true;
-        return true;
-      } catch (error) {
-        if (!hasCode(error, "ENOTEMPTY", "EEXIST")) throw error;
-      }
-      if (attempt === 1) return false;
-
-      const owners = await readdir(guard).catch((error) => {
-        if (!hasCode(error, "ENOENT")) throw error;
-        return [];
-      });
-      const previous = owners[0];
-      if (!previous) continue;
-      if (owners.length !== 1 || !guardOwnerDied(previous)) return false;
-      await releaseGuard(guard, previous);
-    }
-    return false;
-  } finally {
-    if (!installed) await rm(candidate, { recursive: true, force: true });
-  }
-}
-
-/** Creates the lock file only if it does not exist yet; false when it does. */
-async function createLock(path: string, token: string): Promise<boolean> {
-  try {
-    await writeFile(path, token, { flag: "wx" });
-    return true;
-  } catch (error) {
-    if (hasCode(error, "EEXIST")) return false;
-    throw error;
-  }
-}
-
-async function acquireMarker(path: string, owner: string): Promise<boolean> {
-  const tombstone = `${path}.stale-${owner}`;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    if (await createLock(path, owner)) return true;
-    const held = await stat(path, { bigint: true }).catch((error) => {
-      if (!hasCode(error, "ENOENT")) throw error;
-    });
-    if (!held) continue;
-    if (Date.now() - Number(held.mtimeMs) < LOCK_STALE_MS) return false;
-
-    try {
-      await rename(path, tombstone);
-    } catch (error) {
-      if (hasCode(error, "ENOENT")) continue;
-      throw error;
-    }
-
-    const moved = await stat(tombstone, { bigint: true });
-    const sameMarker = held.dev === moved.dev && held.ino === moved.ino && held.mtimeNs === moved.mtimeNs;
-    if (!sameMarker) {
-      // Preserve a different file without overwriting any replacement.
-      try {
-        await link(tombstone, path);
-      } catch (error) {
-        if (!hasCode(error, "EEXIST")) throw error;
-      }
-    }
-    await rm(tombstone, { force: true });
-    return sameMarker && await createLock(path, owner);
-  }
-  return false;
-}
-
 /**
- * The per-lock guard stays held through the alert pass, including any gap
- * while a stale marker is moved aside. A contender skips without waiting.
- * After a crash, a leftover marker is eligible for takeover after a minute.
+ * Holds SQLite's writer lock through the alert pass. Contenders skip without
+ * waiting, and the operating system releases the lock if its owner exits.
  */
 export async function withAlertLock<T>(
-  fn: () => Promise<T>, path = `${stateFile()}.lock`,
+  fn: () => Promise<T>, path = cachePath("alerts.lock.sqlite"),
 ): Promise<T | undefined> {
   await mkdir(dirname(path), { recursive: true });
-  const owner = `${process.pid}-${randomUUID()}`;
-  const guard = `${path}.guard`;
-  if (!(await claimGuard(guard, owner))) return undefined;
+  const { Database, SQLiteError } = await import("bun:sqlite");
+  using db = new Database(path);
+  db.run("PRAGMA busy_timeout = 0");
+
   try {
-    if (!(await acquireMarker(path, owner))) return undefined;
-    try {
-      return await fn();
-    } finally {
-      const held = await readFile(path, "utf8").catch((error) => {
-        if (!hasCode(error, "ENOENT")) throw error;
-      });
-      if (held === owner) await rm(path, { force: true });
-    }
+    db.run("BEGIN IMMEDIATE");
+  } catch (error) {
+    if (error instanceof SQLiteError && error.code === "SQLITE_BUSY") return undefined;
+    throw error;
+  }
+
+  try {
+    const result = await fn();
+    db.run("COMMIT");
+    return result;
   } finally {
-    await releaseGuard(guard, owner);
+    if (db.inTransaction) db.run("ROLLBACK");
   }
 }
 
