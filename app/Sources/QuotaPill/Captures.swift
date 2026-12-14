@@ -112,9 +112,11 @@ enum Captures {
         print("\nAC12 simulations of the light captures. Matrices: Machado, Oliveira and Fernandes (2009),")
         print("severity 1.0, applied to linear sRGB; grayscale is WCAG relative luminance.")
         print("glyph contrast: each state tint vs the backing after simulation (>= 3).")
-        print("shape distance: smallest Jaccard distance between the summary-glyph masks of two states (>= 0.3).\n")
-        print("| simulation | glyph contrast min | shape distance min | pass |")
-        print("| --- | --- | --- | --- |")
+        print("visible pixels: fewest glyph pixels in any state's summary-glyph mask (>= \(GlyphCheck.minVisiblePixels));")
+        print("a blank glyph fails here before shapes are compared.")
+        print("shape distance: smallest Jaccard distance between two states' masks (>= \(GlyphCheck.minShapeDistance)).\n")
+        print("| simulation | glyph contrast min | visible pixels min | shape distance min | pass |")
+        print("| --- | --- | --- | --- | --- |")
         var allPass = true
         for vision in Vision.allCases {
             var masks: [[Bool]] = []
@@ -125,15 +127,17 @@ enum Captures {
             }
             let backing = vision.simulate(Palette.backing)
             let contrast = GaugeState.allCases.map { vision.simulate($0.tint).contrast(with: backing) }.min() ?? 0
-            var distance = 1.0
-            for i in masks.indices {
-                for j in masks.indices where j > i {
-                    distance = min(distance, jaccardDistance(masks[i], masks[j]))
-                }
-            }
-            let pass = contrast >= 3 && distance >= 0.3 && masks.count == 4
+            let shapes = GlyphCheck.evaluate(masks)
+            let pass = contrast >= 3 && shapes.pass && masks.count == 4
             allPass = allPass && pass
-            print("| \(vision.name) | \(fmt(contrast)):1 | \(fmt(distance)) | \(pass ? "yes" : "NO") |")
+            print("| \(vision.name) | \(fmt(contrast)):1 | \(shapes.visibleMin) | \(fmt(shapes.distanceMin)) | \(pass ? "yes" : "NO") |")
+            if vision == .grayscale, let first = masks.first {
+                // Self-check: the same masks with one glyph blanked out must fail.
+                let blanked = [[Bool](repeating: false, count: first.count)] + masks.dropFirst()
+                let rejected = !GlyphCheck.evaluate(blanked).pass
+                allPass = allPass && rejected
+                print("| self-check: grayscale with one glyph blank | - | \(GlyphCheck.evaluate(blanked).visibleMin) | - | \(rejected ? "fails as expected" : "NO, passed") |")
+            }
         }
         return allPass
     }
@@ -149,12 +153,6 @@ enum Captures {
         let xs = Int((margin + 8) * scale)..<Int((margin + 30) * scale)
         let ys = (bitmap.height / 2 - Int(12 * scale))..<(bitmap.height / 2 + Int(12 * scale))
         return ys.flatMap { y in xs.map { x in abs(bitmap.rgb(at: (x, y)).luminance - backing) > 0.05 } }
-    }
-
-    private static func jaccardDistance(_ a: [Bool], _ b: [Bool]) -> Double {
-        let union = zip(a, b).filter { $0 || $1 }.count
-        let both = zip(a, b).filter { $0 && $1 }.count
-        return union == 0 ? 0 : 1 - Double(both) / Double(union)
     }
 
     private static func fmt(_ ratio: Double) -> String { String(format: "%.2f", ratio) }

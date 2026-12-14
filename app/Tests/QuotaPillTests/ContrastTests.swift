@@ -46,3 +46,31 @@ struct ContrastTests {
         #expect(!GaugeState.allCases.map(\.textColor).contains(Palette.brandAccent))
     }
 }
+
+/// AC12: the glyph-shape check behind the capture command.
+struct GlyphCheckTests {
+    private func mask(_ on: Range<Int>, size: Int = 100) -> [Bool] {
+        (0..<size).map { on.contains($0) }
+    }
+
+    @Test func distinctVisibleGlyphsPass() {
+        let result = GlyphCheck.evaluate([mask(0..<30), mask(40..<70), mask(70..<100)])
+        #expect(result.pass)
+        #expect(result.visibleMin == 30)
+        #expect(result.distanceMin == 1)
+    }
+
+    @Test func aBlankGlyphFailsEvenWhenTheShapesDiffer() {
+        let result = GlyphCheck.evaluate([mask(0..<30), mask(40..<70), mask(0..<0)])
+        #expect(!result.pass)
+        #expect(result.visibleMin == 0)
+    }
+
+    @Test func identicalGlyphsFail() {
+        #expect(!GlyphCheck.evaluate([mask(0..<30), mask(0..<30)]).pass)
+    }
+
+    @Test func oneGlyphAloneFails() {
+        #expect(!GlyphCheck.evaluate([mask(0..<30)]).pass)
+    }
+}
