@@ -3,6 +3,21 @@ import Testing
 @testable import QuotaPill
 
 struct ModelTests {
+    @Test func showsTheAgeInTheStaleHeadline() throws {
+        let json = #"""
+        {
+          "harness": "claude", "name": "Claude Code", "short": "CC", "status": "stale",
+          "windows": [{"id": "seven_day", "label": "Week", "usedPct": 91}],
+          "message": "Stale (3d old)", "dataAsOf": "2026-10-07T03:00:00Z"
+        }
+        """#
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let report = try decoder.decode(HarnessReport.self, from: Data(json.utf8))
+        #expect(report.staleHeadline == "Stale (3d old)")
+        #expect(report.worstPct == nil)
+    }
+
     @Test func decodesUnlimitedSpendAndExcludesBalancesFromTheHeadline() throws {
         let json = #"""
         {

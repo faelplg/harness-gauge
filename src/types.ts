@@ -11,7 +11,7 @@ export interface QuotaWindow {
   detail?: string;
 }
 
-export type ReportStatus = "ok" | "unavailable" | "error";
+export type ReportStatus = "ok" | "stale" | "unavailable" | "error";
 
 export interface HarnessReport {
   harness: HarnessId;

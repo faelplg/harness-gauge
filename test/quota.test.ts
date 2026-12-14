@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { platform, tmpdir } from "node:os";
 import { join } from "node:path";
 import { snapshotPath } from "../plugins/quota-pill/hooks/snapshot.ts";
@@ -16,11 +16,60 @@ import {
   sessionCookie,
 } from "../src/adapters/cursor.ts";
 import { evaluateAlerts } from "../src/alerts.ts";
-import { worstPct, type HarnessReport } from "../src/types.ts";
+import { worstPct, type HarnessId, type HarnessReport } from "../src/types.ts";
 
 const now = new Date("2026-10-10T03:00:00Z");
 
+async function collectSnapshot(home: string, harness: HarnessId): Promise<HarnessReport> {
+  const child = Bun.spawn([process.execPath, "--eval", `
+    import { collectAll } from "./src/collect.ts";
+    const [report] = await collectAll(new Date(${JSON.stringify(now)}), { only: [${JSON.stringify(harness)}] });
+    console.log(JSON.stringify(report));
+  `], {
+    cwd: join(import.meta.dir, ".."),
+    env: { ...Bun.env, HOME: home, CODEX_HOME: join(home, ".codex") },
+    stdout: "pipe",
+  });
+  const output = await new Response(child.stdout).text();
+  expect(await child.exited).toBe(0);
+  return JSON.parse(output) as HarnessReport;
+}
+
 describe("claude", () => {
+  test("marks a three-day-old snapshot stale even before the window resets", async () => {
+    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    try {
+      await Bun.write(snapshotPath(home), JSON.stringify({
+        capturedAt: "2026-10-07T03:00:00Z",
+        rateLimits: [{ kind: "seven_day", percentUsed: 91, resetsAt: "2026-10-14T03:00:00Z" }],
+      }));
+      const report = await collectSnapshot(home, "claude");
+      expect(report.status).toBe("stale");
+      expect(report.message).toBe("Stale (3d old)");
+      expect(worstPct(report)).toBeUndefined();
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  test.each([
+    ["a string", { percentUsed: "91" }],
+    ["missing", {}],
+  ])("reports unavailable when the usage percentage is %s", async (_, usage) => {
+    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    try {
+      await Bun.write(snapshotPath(home), JSON.stringify({
+        capturedAt: "2026-10-07T03:00:00Z",
+        rateLimits: [{ kind: "seven_day", resetsAt: "2026-10-14T03:00:00Z", ...usage }],
+      }));
+      const report = await collectSnapshot(home, "claude");
+      expect(report.status).toBe("unavailable");
+      expect(report.windows).toEqual([]);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
   test("resets windows whose recorded reset time has passed", () => {
     const { windows, dataAsOf } = parseClaude(
       {
@@ -69,13 +118,15 @@ describe("claude", () => {
       return report!;
     };
     const write = (rateLimits: unknown[]) =>
-      Bun.write(snapshotPath(home), JSON.stringify({ capturedAt: now.toISOString(), rateLimits }));
+      Bun.write(snapshotPath(home), JSON.stringify({ capturedAt: new Date().toISOString(), rateLimits }));
     try {
       expect((await collect()).message).toStartWith("No Claude Code usage recorded yet");
       await write([]);
       expect((await collect()).message).toContain("only on Pro and Max plans");
       await write([{ kind: "five_hour", percentUsed: 12 }]);
-      expect((await collect()).windows.map((w) => w.usedPct)).toEqual([12]);
+      const fresh = await collect();
+      expect(fresh.status).toBe("ok");
+      expect(fresh.windows.map((w) => w.usedPct)).toEqual([12]);
     } finally {
       await rm(home, { recursive: true, force: true });
     }
@@ -301,6 +352,24 @@ fi
 describe("codex", () => {
   const event = (ts: string, rateLimits: unknown) =>
     JSON.stringify({ timestamp: ts, type: "event_msg", payload: { type: "token_count", rate_limits: rateLimits } });
+
+  test("marks a two-day-old session snapshot stale even before the window resets", async () => {
+    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    try {
+      const path = join(home, ".codex", "sessions", "2026", "10", "08", "session.jsonl");
+      const timestamp = new Date("2026-10-08T03:00:00Z");
+      await Bun.write(path, event(timestamp.toISOString(), {
+        primary: { used_percent: 84, window_minutes: 10080, resets_at: Date.parse("2026-10-14T03:00:00Z") / 1000 },
+      }) + "\n");
+      await utimes(path, timestamp, timestamp);
+      const report = await collectSnapshot(home, "codex");
+      expect(report.status).toBe("stale");
+      expect(report.message).toBe("Stale (2d old)");
+      expect(worstPct(report)).toBeUndefined();
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
 
   test("uses the last complete event with rate limits", () => {
     const jsonl = [

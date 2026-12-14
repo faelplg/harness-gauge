@@ -137,6 +137,8 @@ private extension PillView {
     private func indicator(for report: HarnessReport) -> some View {
         if report.status == .error {
             Text("!").foregroundStyle(Palette.critical)
+        } else if let headline = report.staleHeadline {
+            Text(headline).foregroundStyle(.secondary)
         } else if let pct = report.worstPct {
             Text("\(Int(pct.rounded()))")
                 .foregroundStyle(Level(pct).color)

@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 enum ReportStatus: String, Decodable {
-    case ok, unavailable, error
+    case ok, stale, unavailable, error
 }
 
 struct QuotaWindow: Decodable, Identifiable, Equatable {
@@ -29,6 +29,10 @@ struct HarnessReport: Decodable, Identifiable, Equatable {
     let dataAsOf: Date?
 
     var id: String { harness }
+
+    var staleHeadline: String? {
+        status == .stale ? (message ?? "Stale") : nil
+    }
 
     var worstPct: Double? {
         guard status == .ok else { return nil }
