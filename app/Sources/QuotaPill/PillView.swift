@@ -18,7 +18,6 @@ struct PillView: View {
     let onHover: (Bool) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         card
@@ -61,14 +60,12 @@ private extension View {
     }
 }
 
-/// The solid backing all pill text sits on, so contrast does not depend on
-/// the wallpaper behind the glass. Opaque with Reduce Transparency.
+/// The opaque backing all pill text sits on, so contrast does not depend on
+/// the wallpaper behind the glass, which stays visible as a rim.
 struct Backing: View {
-    let reduceTransparency: Bool
-
     var body: some View {
         RoundedRectangle(cornerRadius: cardRadius - backingInset, style: .continuous)
-            .fill(Palette.backing.color.opacity(Palette.backingOpacity(reduceTransparency: reduceTransparency)))
+            .fill(Palette.backing.color.opacity(Palette.backingOpacity))
             .padding(backingInset)
     }
 }
@@ -150,7 +147,7 @@ private extension PillView {
             summary
             if state.expanded && !state.expandsUp { details }
         }
-        .background(Backing(reduceTransparency: reduceTransparency))
+        .background(Backing())
         .cardBackground()
         .environment(\.colorScheme, .dark)
         .contentShape(.rect(cornerRadius: cardRadius))
@@ -167,7 +164,7 @@ private extension PillView {
         // Ages are shown in minutes, so a coarse tick keeps them current.
         TimelineView(.periodic(from: .now, by: 30)) { context in
             PillSummary(rows: Gauge.rows(
-                reports: store.reports, fetchedAt: store.fetchedAt, now: context.date,
+                reports: store.reports, now: context.date,
                 isLoading: store.isLoading, failure: store.failure
             ))
         }
@@ -178,6 +175,7 @@ private extension PillView {
             ForEach(reports) { report in
                 SectionView(
                     report: report,
+                    isStale: Gauge.isStale(report, now: .now),
                     isRefreshing: store.isRefreshing(report.harness),
                     onRefresh: { store.refresh(harness: report.harness) }
                 )
@@ -214,6 +212,7 @@ private extension PillView {
 
 private struct SectionView: View {
     let report: HarnessReport
+    let isStale: Bool
     let isRefreshing: Bool
     let onRefresh: () -> Void
 
@@ -241,7 +240,7 @@ private struct SectionView: View {
                 if report.windows.isEmpty {
                     note("No active limits.")
                 } else {
-                    ForEach(report.windows) { WindowRow(window: $0, isStale: report.status == .stale) }
+                    ForEach(report.windows) { WindowRow(window: $0, isStale: isStale) }
                 }
                 if let caveat {
                     note(caveat)
@@ -259,9 +258,10 @@ private struct SectionView: View {
     }
 
     private var caveat: String? {
-        let freshness = report.staleAge.map { "Stale (\($0) old)" } ?? "Stale"
+        let age = report.dataAsOf.map { Format.age($0) } ?? report.staleAge
+        let freshness = age.map { "Stale (\($0) old)" } ?? "Stale (age unknown)"
         let parts = [
-            report.status == .stale ? freshness : nil,
+            isStale ? freshness : nil,
             report.dataAsOf.map { "Data from \(Format.clock($0))" },
             report.message,
         ].compactMap { $0 }

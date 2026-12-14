@@ -29,13 +29,16 @@ struct ModelTests {
           {"harness": "claude", "name": "Claude Code", "short": "CC", "status": "future_status",
            "windows": [{"id": "seven_day", "label": "Week", "usedPct": 91}]},
           {"harness": "codex", "name": "Codex", "short": "CX", "status": "ok",
-           "windows": [{"id": "primary", "label": "Week", "usedPct": 42}]}
+           "windows": [{"id": "primary", "label": "Week", "usedPct": 42}], "dataAsOf": "2026-10-10T02:58:00Z"}
         ]
         """#
-        let reports = try JSONDecoder().decode([HarnessReport].self, from: Data(json.utf8))
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let reports = try decoder.decode([HarnessReport].self, from: Data(json.utf8))
         #expect(reports.first?.status == .unavailable)
-        let rows = Gauge.rows(reports: reports, now: .now)
-        #expect(rows.map(\.text) == ["–", "42% · now"])
+        let now = try Date("2026-10-10T03:00:00Z", strategy: .iso8601)
+        let rows = Gauge.rows(reports: reports, now: now)
+        #expect(rows.map(\.text) == ["–", "42% · 2m"])
         #expect(rows.map(\.state) == [.stale, .ok])
     }
 

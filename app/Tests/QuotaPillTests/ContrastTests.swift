@@ -12,8 +12,16 @@ struct ContrastTests {
         #expect(RGB.white.contrast(with: .white) == 1)
     }
 
-    @Test func backingCompositesAreTheWorstCases() {
-        #expect(Palette.worstCaseBackings.map(\.rgb.hex) == ["#242D45", "#0B142B", "#0C1630"])
+    @Test func textSitsOnAnOpaqueBacking() {
+        #expect(Palette.backingOpacity == 1)
+        #expect(Palette.worstCaseBackings.allSatisfy { $0.rgb == Palette.backing })
+    }
+
+    @Test func theExpandedPanelTextIsChecked() {
+        let checked = Palette.textColors.map(\.rgb)
+        for color in [Palette.text, Palette.muted, Palette.dimmed, Palette.red] {
+            #expect(checked.contains(color))
+        }
     }
 
     @Test(arguments: Palette.worstCaseBackings.map(\.rgb))
@@ -34,7 +42,7 @@ struct ContrastTests {
     }
 
     @Test func statesNeverUseTheBrandAccent() {
-        let signal = RGB(hex: 0xE5622B)
-        #expect(!GaugeState.allCases.map(\.tint).contains(signal))
+        #expect(!GaugeState.allCases.map(\.tint).contains(Palette.brandAccent))
+        #expect(!GaugeState.allCases.map(\.textColor).contains(Palette.brandAccent))
     }
 }

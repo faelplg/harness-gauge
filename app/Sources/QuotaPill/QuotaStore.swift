@@ -5,8 +5,6 @@ import Observation
 final class QuotaStore {
     private(set) var reports: [HarnessReport] = []
     private(set) var lastUpdated: Date?
-    /// When each harness was last collected: its data age when the source has no own timestamp.
-    private(set) var fetchedAt: [String: Date] = [:]
     private(set) var failure: String?
     private(set) var isLoading = false
     private(set) var refreshing: Set<String> = []
@@ -45,14 +43,11 @@ final class QuotaStore {
             defer { isLoading = false }
             do {
                 reports = try await collect(nil, force)
-                let now = Date.now
-                lastUpdated = now
-                fetchedAt = Dictionary(reports.map { ($0.harness, now) }, uniquingKeysWith: { first, _ in first })
+                lastUpdated = .now
                 failure = nil
             } catch {
                 reports = []
                 lastUpdated = nil
-                fetchedAt = [:]
                 failure = error.localizedDescription
             }
         }
@@ -72,7 +67,6 @@ final class QuotaStore {
                 for report in collected {
                     if let index = reports.firstIndex(where: { $0.harness == report.harness }) {
                         reports[index] = report
-                        fetchedAt[report.harness] = .now
                     }
                 }
             } catch {
@@ -84,7 +78,6 @@ final class QuotaStore {
                     status: .error, plan: nil, windows: [], message: error.localizedDescription,
                     dataAsOf: nil, staleAge: nil
                 )
-                fetchedAt[harness] = nil
             }
         }
     }

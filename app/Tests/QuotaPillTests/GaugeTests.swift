@@ -48,10 +48,22 @@ struct GaugeTests {
         #expect(row.state == .ok)
     }
 
-    @Test func withoutASourceTimestampTheAgeIsTheFetchTime() throws {
-        let fetched = now.addingTimeInterval(-2 * 3600)
-        let rows = Gauge.rows(reports: [try report(minutesAgo: nil)], fetchedAt: ["claude": fetched], now: now)
-        #expect(rows.first?.text == "62% · 2h")
+    @Test func withoutATimestampARowShowsNoPercentage() throws {
+        let row = try #require(Gauge.rows(reports: [try report(pct: 62, minutesAgo: nil)], now: now).first)
+        #expect(row.state == .stale)
+        #expect(row.text == "age unknown")
+    }
+
+    @Test func aReadingThatAgesPastAnHourTurnsStaleWithTheLiveClock() throws {
+        // Collected fresh (status "ok") 59 minutes after capture, rendered later.
+        let reading = try report(pct: 82, minutesAgo: 59)
+        #expect(Gauge.rows(reports: [reading], now: now).first?.text == "82% · 59m")
+        let later = now.addingTimeInterval(60)
+        let row = try #require(Gauge.rows(reports: [reading], now: later).first)
+        #expect(row.state == .stale)
+        #expect(row.text == "stale · 1h")
+        #expect(Gauge.isStale(reading, now: later))
+        #expect(!Gauge.isStale(reading, now: now))
     }
 
     @Test func staleReadingsShowTheAgeAndNoPercentage() throws {

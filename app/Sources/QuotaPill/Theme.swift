@@ -59,15 +59,16 @@ struct RGB: Equatable, Sendable {
 }
 
 /// Longward tokens (design-systems longward-design-system/brand/tokens.css,
-/// with the design-systems#111 contrast fixes). The pill draws all text on a
-/// solid night backing, so these values hold over any wallpaper.
+/// with the design-systems#111 contrast fixes). The pill draws all text on an
+/// opaque night backing inside the Liquid Glass rim, so these values hold over
+/// any wallpaper.
 /// The brand accent (--lw-signal) is reserved for the product name and never
 /// marks a state.
 enum Palette {
     /// --lw-night.
     static let backing = RGB(hex: 0x0C1630)
-    /// Opacity of the backing over Liquid Glass. With Reduce Transparency it is 1.
-    static let backingOpacity = 0.9
+    /// Opacity of the backing under all text: opaque, so the wallpaper never shows through.
+    static let backingOpacity = 1.0
     /// --lw-paper.
     static let text = RGB(hex: 0xEFE5CF)
     /// --lw-fg-muted: paper at 70% over night, flattened.
@@ -78,15 +79,15 @@ enum Palette {
     static let steel = RGB(hex: 0x7FA6C9)
     /// Warn: --lw-gold.
     static let amber = RGB(hex: 0xE7B04A)
-    /// Critical: --lw-danger, the red tuned for dark surfaces.
+    /// Critical, and error text in the expanded panel: --lw-danger, the red tuned for dark surfaces.
     static let red = RGB(hex: 0xFF8A6B)
+    /// --lw-signal, reserved for the product name; never a state.
+    static let brandAccent = RGB(hex: 0xE5622B)
 
-    /// Every colour the pill uses for text.
-    static let textColors: [(name: String, rgb: RGB)] = [("text", text), ("muted", muted), ("dimmed", dimmed)]
-
-    static func backingOpacity(reduceTransparency: Bool) -> Double {
-        reduceTransparency ? 1 : backingOpacity
-    }
+    /// Every colour the pill and its expanded panel use for text.
+    static let textColors: [(name: String, rgb: RGB)] = [
+        ("text", text), ("muted", muted), ("dimmed", dimmed), ("error", red),
+    ]
 
     /// The backing as seen in the three AC13 conditions. Liquid Glass under the
     /// backing can only land between the white and black extremes.

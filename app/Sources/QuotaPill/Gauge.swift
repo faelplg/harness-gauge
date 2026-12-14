@@ -72,17 +72,18 @@ enum Gauge {
         ("codex", "CX", "Codex"),
     ]
 
+    /// Mirrors STALE_AFTER_HOURS in src/collect.ts, applied again with the live
+    /// clock, so a reading that ages between collections turns stale on screen.
+    static let staleAfter: TimeInterval = 3600
+
     static func isSupported(_ harness: String) -> Bool {
         harnesses.contains { $0.id == harness }
     }
 
     /// Always one row per supported harness, even before the first reading.
-    /// - Parameters:
-    ///   - fetchedAt: When each report was collected, the data age when the
-    ///     source gives no own timestamp.
-    ///   - failure: Set when the last full refresh failed.
+    /// - Parameter failure: Set when the last full refresh failed.
     static func rows(
-        reports: [HarnessReport], fetchedAt: [String: Date] = [:], now: Date,
+        reports: [HarnessReport], now: Date,
         isLoading: Bool = false, failure: String? = nil
     ) -> [GaugeRow] {
         harnesses.map { harness in
@@ -90,12 +91,18 @@ enum Gauge {
                 let text = failure != nil ? "!" : isLoading ? "···" : "–"
                 return GaugeRow(harness: harness.id, short: harness.short, name: harness.name, state: .stale, text: text)
             }
-            let (state, text) = reading(report, fetchedAt: fetchedAt[report.harness], now: now)
+            let (state, text) = reading(report, now: now)
             return GaugeRow(harness: harness.id, short: harness.short, name: harness.name, state: state, text: text)
         }
     }
 
-    static func reading(_ report: HarnessReport, fetchedAt: Date?, now: Date) -> (GaugeState, String) {
+    /// Whether the report's data is older than `staleAfter` at `now`, or has no timestamp.
+    static func isStale(_ report: HarnessReport, now: Date) -> Bool {
+        guard report.status != .stale, let asOf = report.dataAsOf else { return true }
+        return now.timeIntervalSince(asOf) >= staleAfter
+    }
+
+    static func reading(_ report: HarnessReport, now: Date) -> (GaugeState, String) {
         switch report.status {
         case .error:
             return (.stale, "!")
@@ -106,8 +113,11 @@ enum Gauge {
             return (.stale, age.map { "stale · \($0)" } ?? "stale")
         case .ok:
             guard let pct = report.worstPct else { return (.stale, "–") }
-            let asOf = report.dataAsOf ?? fetchedAt ?? now
-            return (GaugeState(pct: pct), "\(Format.pct(pct)) · \(Format.age(asOf, now: now))")
+            // Without a timestamp the age cannot be shown, so the % is not either.
+            guard let asOf = report.dataAsOf else { return (.stale, "age unknown") }
+            let age = Format.age(asOf, now: now)
+            if isStale(report, now: now) { return (.stale, "stale · \(age)") }
+            return (GaugeState(pct: pct), "\(Format.pct(pct)) · \(age)")
         }
     }
 
