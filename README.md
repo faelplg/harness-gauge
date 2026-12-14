@@ -6,7 +6,7 @@ A floating macOS pill that shows how much of your GitHub Copilot, Codex, Claude 
 
 Each number in the top row is the fullest window for that harness, in %. `–` means the source is currently unavailable, and `!` means an error occurred. Numbers are blue, turn orange at 80%, and red at 95%. When a threshold is crossed, macOS shows one notification per threshold in each reset cycle.
 
-Claude Code and Codex readings become stale at six hours, beyond the five-hour short window. The top row shows their age (for example, `○2d`), and the expanded panel keeps the recorded percentages and the time they were measured.
+Claude Code and Codex readings become stale at six hours, beyond the five-hour short window. The top row shows their age (for example, `○2d`), and the expanded panel keeps the recorded percentages and the time they were measured. Stale readings still trigger alerts because usage can only rise until the window resets.
 
 The pill stays visible over full-screen apps. Hover over it to see usage details. Click a section to open that service's usage page, or click the Antigravity heading to open its app. You can drag the pill, and its position is saved. The ↻ in the footer refreshes all sources, while the ↻ shown when hovering over a section refreshes only that harness. For Codex and Claude Code, this rereads local usage data. New measurements appear after the respective tool records them. Right-click offers "Refresh now" and "Quit".
 
@@ -76,8 +76,8 @@ Claude Code mods and GitHub's billing reports are documented interfaces. The oth
 | Harness | Source | Setup |
 | --- | --- | --- |
 | Copilot | `gh api /copilot_internal/user` for plan limits, plus [GitHub billing reports](https://docs.github.com/en/rest/billing/usage) for extra spend | Install the [GitHub CLI](https://cli.github.com) and run `gh auth login`. The pill shows AI Credits on usage-based plans and premium requests on legacy plans. If `gh` requests the `user` scope for billing, run `gh auth refresh -h github.com -s user`. |
-| Codex | Latest `rate_limits` event in `~/.codex/sessions` (or `$CODEX_HOME`) | None. Updates only when you use Codex. Windows whose reset has passed are shown as zero. |
-| Claude Code | Plan windows recorded by the [Claude Code plugin](#claude-code-plugin) | Install the plugin. Updates only when you use Claude Code, on a Pro or Max plan. Windows whose reset has passed are shown as zero. |
+| Codex | Latest `rate_limits` event in `~/.codex/sessions` (or `$CODEX_HOME`) | None. Updates only when you use Codex. Readings are stale after 6h. Windows whose reset has passed are shown as zero. |
+| Claude Code | Plan windows recorded by the [Claude Code plugin](#claude-code-plugin) | Install the plugin. Updates only when you use Claude Code, on a Pro or Max plan. Readings are stale after 6h. Windows whose reset has passed are shown as zero. |
 | Antigravity | `GetUserStatus` in the app's local language server | None. Works only while Antigravity is open. |
 | Cursor | `POST https://cursor.com/api/dashboard/get-current-period-usage` and `GET https://cursor.com/api/usage-summary` with the IDE session cookie, plus `GetUserPrepaidBilling` and `GetCreditGrantsBalance` via `POST https://api2.cursor.sh/aiserver.v1.DashboardService/<method>` with a bearer token | Sign in to the Cursor IDE (reads `state.vscdb`), or fall back to `cursor-agent` / `agent` login credentials. Shows included usage for the current period (weekly on plans like Premium) plus on-demand budget and purchased prepaid and active grant balances. |
 
