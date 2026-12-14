@@ -62,11 +62,17 @@ enum Collector {
         guard FileManager.default.fileExists(atPath: cli) else {
             throw CollectorError.failed("Cannot locate the collector. Set QUOTA_PILL_ROOT to the project root.")
         }
-        var arguments = [cli]
-        if let harness { arguments += ["--only", harness] }
-        if force { arguments.append("--force") }
-        let data = try await run(bun, arguments: arguments)
+        let data = try await run(bun, arguments: arguments(cli: cli, only: harness, force: force))
         return try decoder.decode([HarnessReport].self, from: data)
+    }
+
+    /// Only a full refresh evaluates alerts; a single-harness refresh would
+    /// otherwise race it over the alert state.
+    static func arguments(cli: String, only harness: String?, force: Bool) -> [String] {
+        var arguments = [cli]
+        if let harness { arguments += ["--only", harness, "--no-alerts"] }
+        if force { arguments.append("--force") }
+        return arguments
     }
 
     static let decoder: JSONDecoder = {
