@@ -1114,6 +1114,9 @@ describe("alerts", () => {
       const inner = await withAlertLock(async () => {
         const second = await withAlertLock(pass, lock);
         expect(second).toBeUndefined();
+        const old = new Date(Date.now() - 2 * 60_000);
+        await utimes(lock, old, old);
+        expect(await withAlertLock(pass, lock)).toBeUndefined();
         expect(sent).toEqual([]);
         return "held";
       }, lock);
@@ -1140,6 +1143,77 @@ describe("alerts", () => {
       // A fresh lock is respected.
       await writeFile(lock, "alive");
       expect(await withAlertLock(async () => "ran", lock)).toBeUndefined();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test.each([1, 2, 3])("only one contender sends from a stale alert lock (round %i)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "quota-pill-alerts-race-"));
+    try {
+      const lock = join(dir, "alerts.json.lock");
+      await writeFile(lock, "dead");
+      const old = new Date(Date.now() - 2 * 60_000);
+      await utimes(lock, old, old);
+      const snapshot = { ...report(82), windows: [{ id: "five_hour", label: "5h", usedPct: 82 }] };
+
+      const worker = `
+        import { mock } from "bun:test";
+        import * as fs from "node:fs/promises";
+        import { join } from "node:path";
+        const [dir, role] = process.argv.slice(1);
+        const lock = join(dir, "alerts.json.lock");
+        const signal = (name) => Bun.write(join(dir, name), "");
+        async function waitFor(...names) {
+          const deadline = Date.now() + 3000;
+          while (Date.now() < deadline) {
+            if ((await Promise.all(names.map((name) => Bun.file(join(dir, name)).exists()))).some(Boolean)) return;
+            await Bun.sleep(2);
+          }
+          throw new Error("Timed out waiting for " + names.join(" or "));
+        }
+
+        // Pause the second contender after the old implementation reads the
+        // stale timestamp. The first can then replace that lock before it resumes.
+        const stat = fs.stat;
+        mock.module("node:fs/promises", () => ({ ...fs, stat: async (path, ...args) => {
+          const info = await stat(path, ...args);
+          if (role === "second" && path === lock && Date.now() - info.mtimeMs >= 60_000) {
+            await signal("second-observed");
+            await waitFor("first-entered", "first-done");
+          }
+          return info;
+        }}));
+
+        const { deliverAlerts, withAlertLock } = await import("../src/alerts.ts");
+        const snapshot = ${JSON.stringify(snapshot)};
+        if (role === "first") await waitFor("second-observed", "second-entered", "second-done");
+        const entered = await withAlertLock(async () => {
+          const sent = [];
+          await deliverAlerts([snapshot], {}, new Date(), async (alert) => (sent.push(alert.title), true));
+          await signal(role + "-entered");
+          if (role === "first") await waitFor("second-done");
+          else await waitFor("first-entered", "first-done");
+          return { sent };
+        }, lock);
+        await signal(role + "-done");
+        console.log(JSON.stringify(entered ?? null));
+      `;
+      const results = await Promise.all(["first", "second"].map(async (role) => {
+        const child = Bun.spawn([process.execPath, "--eval", worker, dir, role], {
+          cwd: import.meta.dir, stdout: "pipe", stderr: "pipe",
+        });
+        const [code, output, errors] = await Promise.all([
+          child.exited, new Response(child.stdout).text(), new Response(child.stderr).text(),
+        ]);
+        return { code, output, errors };
+      }));
+      expect(results.map(({ code, errors }) => ({ code, errors }))).toEqual([
+        { code: 0, errors: "" }, { code: 0, errors: "" },
+      ]);
+      expect(results.map(({ output }) => JSON.parse(output)).filter(Boolean)).toEqual([
+        { sent: ["▲ Claude Code"] },
+      ]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

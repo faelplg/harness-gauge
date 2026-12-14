@@ -1,5 +1,7 @@
+import { dlopen, read, type FFIFunction } from "bun:ffi";
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { constants } from "node:os";
 import { dirname } from "node:path";
 import { cachePath, readJson, writeJson } from "./cache.ts";
 import { exec } from "./exec.ts";
@@ -161,8 +163,23 @@ export async function saveState(state: AlertState, path = stateFile()): Promise<
   await writeJson(path, state);
 }
 
-/** A lock this old belongs to a run that died; a normal alert pass takes seconds. */
+/** A leftover marker can be reclaimed after this long. */
 const LOCK_STALE_MS = 60_000;
+const LOCK_EX = 2;
+const LOCK_NB = 4;
+
+const flockSignature = { args: ["i32", "i32"], returns: "i32" } satisfies FFIFunction;
+const errnoSignature = { returns: "ptr" } satisfies FFIFunction;
+const libc = process.platform === "darwin"
+  ? dlopen("/usr/lib/libSystem.B.dylib", { flock: flockSignature, __error: errnoSignature }).symbols
+  : dlopen("libc.so.6", { flock: flockSignature, __errno_location: errnoSignature }).symbols;
+
+function tryLockDirectory(fd: number): boolean {
+  if (libc.flock(fd, LOCK_EX | LOCK_NB) === 0) return true;
+  const errno = read.i32("__error" in libc ? libc.__error()! : libc.__errno_location()!, 0);
+  if (errno === constants.errno.EWOULDBLOCK || errno === constants.errno.EINTR) return false;
+  throw new Error(`Cannot lock the alert state directory (errno ${errno})`);
+}
 
 /** Creates the lock file only if it does not exist yet; false when it does. */
 async function createLock(path: string, token: string): Promise<boolean> {
@@ -176,28 +193,40 @@ async function createLock(path: string, token: string): Promise<boolean> {
 }
 
 /**
- * Runs `fn` while holding a lock file next to the alert state, so two
- * overlapping refreshes (the pill's and a manual CLI run) cannot both send the
- * same threshold. When another run holds a fresh lock this one skips its
- * alerts and resolves to undefined without waiting. A lock older than a
- * minute is taken over.
+ * Runs `fn` under an exclusive lock on the alert state directory. The
+ * directory inode stays in place as alerts.json.lock is created or removed,
+ * so takeover and release are serialized with notification delivery. A
+ * contender skips without waiting. A marker left behind can be reclaimed
+ * after a minute once the OS lock is available.
  */
 export async function withAlertLock<T>(
   fn: () => Promise<T>, path = `${stateFile()}.lock`,
 ): Promise<T | undefined> {
-  await mkdir(dirname(path), { recursive: true });
-  const token = `${process.pid}:${randomUUID()}`;
-  if (!(await createLock(path, token))) {
-    const held = await stat(path).catch(() => undefined);
-    if (held && Date.now() - held.mtimeMs < LOCK_STALE_MS) return undefined;
-    await rm(path, { force: true });
-    if (!(await createLock(path, token))) return undefined;
-  }
+  const directory = dirname(path);
+  await mkdir(directory, { recursive: true });
+  const handle = await open(directory, "r");
   try {
-    return await fn();
+    if (!tryLockDirectory(handle.fd)) return undefined;
+
+    const token = `${process.pid}:${randomUUID()}`;
+    if (!(await createLock(path, token))) {
+      const held = await stat(path).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+      });
+      if (held) {
+        if (Date.now() - held.mtimeMs < LOCK_STALE_MS) return undefined;
+        await rm(path, { force: true });
+      }
+      if (!(await createLock(path, token))) return undefined;
+    }
+
+    try {
+      return await fn();
+    } finally {
+      if ((await readFile(path, "utf8").catch(() => "")) === token) await rm(path, { force: true });
+    }
   } finally {
-    // Remove only our own lock, in case a slow run had it taken over.
-    if ((await readFile(path, "utf8").catch(() => "")) === token) await rm(path, { force: true });
+    await handle.close();
   }
 }
 
