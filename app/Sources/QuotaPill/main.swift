@@ -13,6 +13,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+#if DEBUG
+// Debug builds only: render the pill captures and exit, without starting the app.
+if CommandLine.arguments.contains("--render-captures") {
+    exit(MainActor.assumeIsolated { Captures.run(CommandLine.arguments) })
+}
+#endif
+
 MainActor.assumeIsolated {
     let app = NSApplication.shared
     let delegate = AppDelegate()

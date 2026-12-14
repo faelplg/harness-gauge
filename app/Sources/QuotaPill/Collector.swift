@@ -69,7 +69,7 @@ enum Collector {
         return try decoder.decode([HarnessReport].self, from: data)
     }
 
-    private static let decoder: JSONDecoder = {
+    static let decoder: JSONDecoder = {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { decoder in
             let text = try decoder.singleValueContainer().decode(String.self)

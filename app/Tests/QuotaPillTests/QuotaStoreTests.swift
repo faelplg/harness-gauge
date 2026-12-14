@@ -19,6 +19,9 @@ struct QuotaStoreTests {
         await store.refresh()?.value
         #expect(store.reports.isEmpty)
         #expect(store.failure == "Collector failed")
+        let rows = Gauge.rows(reports: store.reports, now: .now, failure: store.failure)
+        #expect(rows.map(\.text) == ["!", "!"])
+        #expect(Gauge.summary(rows) == .stale)
         #expect(store.lastUpdated == nil)
 
         shouldFail = false
@@ -43,7 +46,9 @@ struct QuotaStoreTests {
         await store.refresh(harness: "claude")?.value
         let failed = try #require(store.reports.first(where: { $0.harness == "claude" }))
         #expect(failed.status == .error)
-        #expect(failed.headline.text == "!")
+        let rows = Gauge.rows(reports: store.reports, fetchedAt: store.fetchedAt, now: .now)
+        #expect(rows.map(\.text).first == "!")
+        #expect(rows.map(\.state).first == .stale)
         #expect(failed.message == "Collector failed")
         #expect(store.reports.first(where: { $0.harness == "codex" })?.worstPct == 91)
 
@@ -75,7 +80,7 @@ struct QuotaStoreTests {
         await single.value
 
         #expect(store.reports.first?.status == .ok)
-        #expect(store.reports.first?.headline.text == "91")
+        #expect(Gauge.rows(reports: store.reports, fetchedAt: store.fetchedAt, now: .now).first?.text == "91% · now")
     }
 
     private func reading(
