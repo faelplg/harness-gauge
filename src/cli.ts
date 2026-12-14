@@ -10,7 +10,8 @@ const USAGE = `Usage: bun src/cli.ts [--only <harness>] [--force] [--no-alerts]
   Prints normalized source reports as JSON and notifies when a quota crosses
   80% or 95%.
 
-  --only <harness>  Queries only this harness (${HARNESSES.join(", ")}); can be repeated
+  --only <harness>  Queries only this harness (${HARNESSES.join(", ")}); can be repeated.
+                    A partial refresh sends no notifications, like --no-alerts
   --force           Accepted for compatibility. Currently has no effect.
   --no-alerts       Sends no notifications and does not change alert state`;
 
@@ -38,7 +39,8 @@ async function main(argv: string[]): Promise<number> {
   const now = new Date();
   const reports = await collectAll(now, { only, force: values.force });
 
-  if (!values["no-alerts"]) {
+  // Only a full refresh evaluates alerts; a partial one would race it over the state.
+  if (!values["no-alerts"] && !only) {
     await saveState(await deliverAlerts(reports, await loadState(), now));
   }
 

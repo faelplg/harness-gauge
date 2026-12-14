@@ -1087,6 +1087,23 @@ describe("alerts", () => {
     }
   });
 
+  test("a partial refresh leaves alerts and their state alone", async () => {
+    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    try {
+      const cache = join(home, "cache");
+      const child = Bun.spawn([process.execPath, "src/cli.ts", "--only", "codex"], {
+        cwd: join(import.meta.dir, ".."),
+        env: { ...Bun.env, HOME: home, CODEX_HOME: join(home, ".codex"), XDG_CACHE_HOME: cache },
+        stdout: "pipe",
+      });
+      await new Response(child.stdout).text();
+      expect(await child.exited).toBe(0);
+      expect(await readdir(join(cache, "quota-pill")).catch(() => [])).toEqual([]);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
   test("keeps state for sources left out of a partial refresh", () => {
     const { next } = evaluateAlerts([report(90)], {});
     const partial = evaluateAlerts([{ ...report(10), harness: "codex" }], next);
