@@ -142,10 +142,14 @@ private extension PillView {
     }
 
     private var card: some View {
-        VStack(alignment: state.alignTrailing ? .trailing : .leading, spacing: 0) {
-            if state.expanded && state.expandsUp { details }
-            summary
-            if state.expanded && !state.expandsUp { details }
+        // One clock for the collapsed rows and the expanded panel, so both turn
+        // stale together. Ages are shown in minutes, so a coarse tick is enough.
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            VStack(alignment: state.alignTrailing ? .trailing : .leading, spacing: 0) {
+                if state.expanded && state.expandsUp { details(now: context.date) }
+                summary(now: context.date)
+                if state.expanded && !state.expandsUp { details(now: context.date) }
+            }
         }
         .background(Backing())
         .cardBackground()
@@ -160,22 +164,19 @@ private extension PillView {
         }
     }
 
-    private var summary: some View {
-        // Ages are shown in minutes, so a coarse tick keeps them current.
-        TimelineView(.periodic(from: .now, by: 30)) { context in
-            PillSummary(rows: Gauge.rows(
-                reports: store.reports, now: context.date,
-                isLoading: store.isLoading, failure: store.failure
-            ))
-        }
+    private func summary(now: Date) -> some View {
+        PillSummary(rows: Gauge.rows(
+            reports: store.reports, now: now,
+            isLoading: store.isLoading, failure: store.failure
+        ))
     }
 
-    private var details: some View {
+    private func details(now: Date) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             ForEach(reports) { report in
                 SectionView(
                     report: report,
-                    isStale: Gauge.isStale(report, now: .now),
+                    now: now,
                     isRefreshing: store.isRefreshing(report.harness),
                     onRefresh: { store.refresh(harness: report.harness) }
                 )
@@ -212,7 +213,7 @@ private extension PillView {
 
 private struct SectionView: View {
     let report: HarnessReport
-    let isStale: Bool
+    let now: Date
     let isRefreshing: Bool
     let onRefresh: () -> Void
 
@@ -240,7 +241,7 @@ private struct SectionView: View {
                 if report.windows.isEmpty {
                     note("No active limits.")
                 } else {
-                    ForEach(report.windows) { WindowRow(window: $0, isStale: isStale) }
+                    ForEach(report.windows) { WindowRow(window: $0, isStale: Gauge.isStale(report, now: now)) }
                 }
                 if let caveat {
                     note(caveat)
@@ -258,10 +259,8 @@ private struct SectionView: View {
     }
 
     private var caveat: String? {
-        let age = report.dataAsOf.map { Format.age($0) } ?? report.staleAge
-        let freshness = age.map { "Stale (\($0) old)" } ?? "Stale (age unknown)"
         let parts = [
-            isStale ? freshness : nil,
+            Gauge.freshnessNote(report, now: now),
             report.dataAsOf.map { "Data from \(Format.clock($0))" },
             report.message,
         ].compactMap { $0 }

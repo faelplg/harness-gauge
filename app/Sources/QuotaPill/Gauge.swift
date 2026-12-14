@@ -109,8 +109,7 @@ enum Gauge {
         case .unavailable:
             return (.stale, "–")
         case .stale:
-            let age = report.dataAsOf.map { Format.age($0, now: now) } ?? report.staleAge
-            return (.stale, age.map { "stale · \($0)" } ?? "stale")
+            return (.stale, age(of: report, now: now).map { "stale · \($0)" } ?? "age unknown")
         case .ok:
             guard let pct = report.worstPct else { return (.stale, "–") }
             // Without a timestamp the age cannot be shown, so the % is not either.
@@ -119,6 +118,17 @@ enum Gauge {
             if isStale(report, now: now) { return (.stale, "stale · \(age)") }
             return (GaugeState(pct: pct), "\(Format.pct(pct)) · \(age)")
         }
+    }
+
+    /// The live age of a reading, or the collector's age when it has no timestamp.
+    static func age(of report: HarnessReport, now: Date) -> String? {
+        report.dataAsOf.map { Format.age($0, now: now) } ?? report.staleAge
+    }
+
+    /// The expanded panel's freshness note, such as "Stale (1h old)"; nil while fresh.
+    static func freshnessNote(_ report: HarnessReport, now: Date) -> String? {
+        guard isStale(report, now: now) else { return nil }
+        return age(of: report, now: now).map { "Stale (\($0) old)" } ?? "Stale (age unknown)"
     }
 
     /// The worst state across rows; unknown when there are none.

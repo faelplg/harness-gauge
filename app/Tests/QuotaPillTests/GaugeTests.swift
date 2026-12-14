@@ -64,6 +64,9 @@ struct GaugeTests {
         #expect(row.text == "stale · 1h")
         #expect(Gauge.isStale(reading, now: later))
         #expect(!Gauge.isStale(reading, now: now))
+        // The expanded panel reads the same clock: no note while fresh, then the live age.
+        #expect(Gauge.freshnessNote(reading, now: now) == nil)
+        #expect(Gauge.freshnessNote(reading, now: later) == "Stale (1h old)")
     }
 
     @Test func staleReadingsShowTheAgeAndNoPercentage() throws {
@@ -75,6 +78,12 @@ struct GaugeTests {
 
         let withoutTimestamp = try report(status: "stale", pct: 91, minutesAgo: nil, staleAge: "6h")
         #expect(Gauge.rows(reports: [withoutTimestamp], now: now).first?.text == "stale · 6h")
+
+        let withoutAnyAge = try report(status: "stale", pct: 91, minutesAgo: nil)
+        let unknown = try #require(Gauge.rows(reports: [withoutAnyAge], now: now).first)
+        #expect(unknown.state == .stale)
+        #expect(unknown.text == "age unknown")
+        #expect(Gauge.freshnessNote(withoutAnyAge, now: now) == "Stale (age unknown)")
     }
 
     @Test func unknownReadingsAreStaleWithoutAPercentage() throws {
