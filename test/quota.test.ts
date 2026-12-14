@@ -973,10 +973,22 @@ describe("alerts", () => {
     expect(back.alerts).toEqual([]);
   });
 
+  test("a window resetting ten minutes after the last one alerts again", () => {
+    const first = evaluateAlerts([report(82, new Date("2026-10-10T05:30:00Z"))], {}, at);
+    expect(first.alerts).toHaveLength(1);
+    expect(Object.keys(first.next)).toEqual([`claude:five_hour:t${Date.parse("2026-10-10T05:30:00Z")}`]);
+    const adjacent = evaluateAlerts([report(82, new Date("2026-10-10T05:40:00Z"))], first.next, at);
+    expect(adjacent.alerts.map((a) => a.title)).toEqual(["▲ Claude Code"]);
+    // Jitter within two minutes is still the same window.
+    const jittered = evaluateAlerts([report(83, new Date("2026-10-10T05:41:59Z"))], adjacent.next, at);
+    expect(jittered.alerts).toEqual([]);
+  });
+
   test("reads alert state written with the old keys", () => {
     const old = { "claude:five_hour:2986017": 80 }; // Math.round(05:30:00.112Z / 10 min), as written before
     expect(evaluateAlerts([report(85)], old, at).alerts).toEqual([]);
     expect(evaluateAlerts([report(96)], old, at).alerts.map((a) => a.title)).toEqual(["■ Claude Code"]);
+    expect(evaluateAlerts([report(85, new Date("2026-10-10T05:40:00.112Z"))], old, at).alerts).toHaveLength(1);
   });
 
   test("a window missing from a good report keeps its history until it resets", () => {
@@ -990,7 +1002,7 @@ describe("alerts", () => {
     // Once that window has reset, its history is dropped.
     const later = new Date("2026-10-10T06:00:00Z");
     expect(Object.keys(evaluateAlerts([{ ...both, windows: [week] }], first.next, later).next))
-      .toEqual(["claude:seven_day:2986932"]);
+      .toEqual([`claude:seven_day:t${Date.parse("2026-10-16T14:00:00Z")}`]);
   });
 
   test("a jump from 79 to 96 sends one critical notification", () => {

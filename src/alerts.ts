@@ -13,18 +13,28 @@ export interface Alert {
   body: string;
 }
 
-const BUCKET_MS = 600_000;
+/** Reset times this close together are the same window; APIs jitter them between calls. */
+const JITTER_MS = 2 * 60_000;
+/** Keys written before reset times were stored held the time rounded to 10 minutes. */
+const LEGACY_BUCKET_MS = 600_000;
 
+/** "harness:window:t<reset ms>", or "harness:window:none" when the source has no reset time. */
 function cycleKey(harness: string, windowId: string, resetsAt?: Date): string {
-  const bucket = resetsAt ? Math.round(resetsAt.getTime() / BUCKET_MS) : "none";
-  return `${harness}:${windowId}:${bucket}`;
+  return `${harness}:${windowId}:${resetsAt ? `t${resetsAt.getTime()}` : "none"}`;
 }
 
-/** Splits "harness:window:bucket"; window ids may themselves contain colons. */
+/**
+ * Splits a key into its window ("harness:window"; window ids may contain
+ * colons) and its reset time with the tolerance to match it by. Legacy keys
+ * end in a 10-minute bucket number, accurate to half a bucket.
+ */
 function parseKey(key: string) {
   const at = key.lastIndexOf(":");
   const raw = key.slice(at + 1);
-  return { window: key.slice(0, at), bucket: raw === "none" ? null : Number(raw) };
+  const window = key.slice(0, at);
+  if (raw === "none") return { window, resetMs: null, tolerance: 0 };
+  if (raw.startsWith("t")) return { window, resetMs: Number(raw.slice(1)), tolerance: JITTER_MS };
+  return { window, resetMs: Number(raw) * LEGACY_BUCKET_MS, tolerance: LEGACY_BUCKET_MS / 2 + JITTER_MS };
 }
 
 /** A crossing waiting for its notification, so a failed send can be undone. */
@@ -56,16 +66,16 @@ function evaluate(reports: HarnessReport[], previous: AlertState, now: Date) {
       if (window.creditBalance || window.usedPct === null) continue;
       const usedPct = window.usedPct;
       const key = cycleKey(report.harness, window.id, window.resetsAt);
-      const { window: id, bucket } = parseKey(key);
+      const { window: id, resetMs } = parseKey(key);
       seen.add(id);
-      // Some APIs jitter the reset timestamp between calls, which can tip it
-      // into the neighbouring bucket: treat adjacent buckets as the same window.
+      // The same window, allowing for reset-time jitter; a window that resets
+      // even ten minutes later is a new one and alerts again.
       let notified = 0;
       for (const [oldKey, value] of own) {
         const old = parseKey(oldKey);
-        const same = old.window === id && (old.bucket === null || bucket === null
-          ? old.bucket === bucket
-          : Math.abs(old.bucket - bucket) <= 1);
+        const same = old.window === id && (old.resetMs === null || resetMs === null
+          ? old.resetMs === resetMs
+          : Math.abs(old.resetMs - resetMs) <= old.tolerance);
         if (same) {
           notified = Math.max(notified, value);
           consumed.add(oldKey);
@@ -82,7 +92,7 @@ function evaluate(reports: HarnessReport[], previous: AlertState, now: Date) {
     for (const [key, value] of own) {
       const old = parseKey(key);
       if (consumed.has(key) || seen.has(old.window)) continue;
-      if (old.bucket === null || (old.bucket + 1) * BUCKET_MS > now.getTime()) next[key] = value;
+      if (old.resetMs === null || old.resetMs + old.tolerance > now.getTime()) next[key] = value;
     }
   }
   return { alerts, next, pending };
