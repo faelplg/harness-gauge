@@ -1117,6 +1117,7 @@ describe("alerts", () => {
         const old = new Date(Date.now() - 2 * 60_000);
         await utimes(lock, old, old);
         expect(await withAlertLock(pass, lock)).toBeUndefined();
+        expect(await withAlertLock(async () => "independent", join(dir, "other.lock"))).toBe("independent");
         expect(sent).toEqual([]);
         return "held";
       }, lock);
@@ -1148,7 +1149,33 @@ describe("alerts", () => {
     }
   });
 
-  test.each([1, 2, 3])("only one contender sends from a stale alert lock (round %i)", async () => {
+  test("recovers the alert guard when its owner exits during delivery", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "quota-pill-alerts-exit-"));
+    try {
+      const lock = join(dir, "alerts.json.lock");
+      const child = Bun.spawn([process.execPath, "--eval", `
+        import { withAlertLock } from "../src/alerts.ts";
+        await withAlertLock(async () => process.exit(0), process.argv[1]);
+        process.exit(1);
+      `, lock], { cwd: import.meta.dir, stderr: "pipe" });
+      expect(await new Response(child.stderr).text()).toBe("");
+      expect(await child.exited).toBe(0);
+
+      const old = new Date(Date.now() - 2 * 60_000);
+      await utimes(lock, old, old);
+      expect(await withAlertLock(async () => "recovered", lock)).toBe("recovered");
+      expect(await readdir(dir)).toEqual([]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test.each([
+    ["round 1", "stat"],
+    ["round 2", "stat"],
+    ["round 3", "stat"],
+    ["three contenders during the rename gap", "rename"],
+  ])("only one contender sends from a stale alert lock (%s)", async (_label, pauseAt) => {
     const dir = await mkdtemp(join(tmpdir(), "quota-pill-alerts-race-"));
     try {
       const lock = join(dir, "alerts.json.lock");
@@ -1161,11 +1188,11 @@ describe("alerts", () => {
         import { mock } from "bun:test";
         import * as fs from "node:fs/promises";
         import { join } from "node:path";
-        const [dir, role] = process.argv.slice(1);
+        const [dir, role, pauseAt] = process.argv.slice(1);
         const lock = join(dir, "alerts.json.lock");
         const signal = (name) => Bun.write(join(dir, name), "");
         async function waitFor(...names) {
-          const deadline = Date.now() + 3000;
+          const deadline = Date.now() + 5000;
           while (Date.now() < deadline) {
             if ((await Promise.all(names.map((name) => Bun.file(join(dir, name)).exists()))).some(Boolean)) return;
             await Bun.sleep(2);
@@ -1173,34 +1200,52 @@ describe("alerts", () => {
           throw new Error("Timed out waiting for " + names.join(" or "));
         }
 
-        // Pause the second contender after the old implementation reads the
-        // stale timestamp. The first can then replace that lock before it resumes.
+        // Pause after the stale read to reproduce the old takeover race, or
+        // after the rename to check that an absent marker is still guarded.
         const stat = fs.stat;
-        mock.module("node:fs/promises", () => ({ ...fs, stat: async (path, ...args) => {
-          const info = await stat(path, ...args);
-          if (role === "second" && path === lock && Date.now() - info.mtimeMs >= 60_000) {
-            await signal("second-observed");
-            await waitFor("first-entered", "first-done");
-          }
-          return info;
-        }}));
+        const rename = fs.rename;
+        mock.module("node:fs/promises", () => ({
+          ...fs,
+          stat: async (path, ...args) => {
+            const info = await stat(path, ...args);
+            if (pauseAt === "stat" && role === "second" && path === lock && Date.now() - Number(info.mtimeMs) >= 60_000) {
+              await signal("second-observed");
+              await waitFor("first-entered", "first-done");
+            }
+            return info;
+          },
+          rename: async (from, to) => {
+            await rename(from, to);
+            if (pauseAt === "rename" && role === "second" && from === lock) {
+              await signal("second-renamed");
+              await waitFor("first-done");
+              await waitFor("third-done");
+            }
+          },
+        }));
 
         const { deliverAlerts, withAlertLock } = await import("../src/alerts.ts");
         const snapshot = ${JSON.stringify(snapshot)};
-        if (role === "first") await waitFor("second-observed", "second-entered", "second-done");
+        if (role !== "second") {
+          if (pauseAt === "rename") await waitFor("second-renamed");
+          else await waitFor("second-observed", "second-entered", "second-done");
+        }
         const entered = await withAlertLock(async () => {
           const sent = [];
           await deliverAlerts([snapshot], {}, new Date(), async (alert) => (sent.push(alert.title), true));
           await signal(role + "-entered");
-          if (role === "first") await waitFor("second-done");
-          else await waitFor("first-entered", "first-done");
+          if (pauseAt === "stat") {
+            if (role === "first") await waitFor("second-done");
+            else await waitFor("first-entered", "first-done");
+          }
           return { sent };
         }, lock);
         await signal(role + "-done");
         console.log(JSON.stringify(entered ?? null));
       `;
-      const results = await Promise.all(["first", "second"].map(async (role) => {
-        const child = Bun.spawn([process.execPath, "--eval", worker, dir, role], {
+      const roles = pauseAt === "rename" ? ["first", "second", "third"] : ["first", "second"];
+      const results = await Promise.all(roles.map(async (role) => {
+        const child = Bun.spawn([process.execPath, "--eval", worker, dir, role, pauseAt], {
           cwd: import.meta.dir, stdout: "pipe", stderr: "pipe",
         });
         const [code, output, errors] = await Promise.all([
@@ -1208,12 +1253,48 @@ describe("alerts", () => {
         ]);
         return { code, output, errors };
       }));
-      expect(results.map(({ code, errors }) => ({ code, errors }))).toEqual([
-        { code: 0, errors: "" }, { code: 0, errors: "" },
-      ]);
+      expect(results.map(({ code, errors }) => ({ code, errors }))).toEqual(
+        roles.map(() => ({ code: 0, errors: "" })),
+      );
       expect(results.map(({ output }) => JSON.parse(output)).filter(Boolean)).toEqual([
         { sent: ["▲ Claude Code"] },
       ]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 10_000);
+
+  test.each([
+    ["restores a different marker moved by rename", "foreign"],
+    ["preserves a replacement at the original path", "replacement"],
+  ])("a paused stale takeover %s", async (_label, expected) => {
+    const dir = await mkdtemp(join(tmpdir(), "quota-pill-alerts-restore-"));
+    try {
+      const lock = join(dir, "alerts.json.lock");
+      await writeFile(lock, "dead");
+      const old = new Date(Date.now() - 2 * 60_000);
+      await utimes(lock, old, old);
+      const child = Bun.spawn([process.execPath, "--eval", `
+        import { mock } from "bun:test";
+        import * as fs from "node:fs/promises";
+        const [lock, expected] = process.argv.slice(1);
+        const rename = fs.rename;
+        mock.module("node:fs/promises", () => ({ ...fs, rename: async (from, to) => {
+          if (from !== lock) return rename(from, to);
+          // Simulate a writer that does not participate in this lock protocol.
+          await fs.writeFile(lock + ".foreign", "foreign", { flag: "wx" });
+          await rename(lock + ".foreign", lock);
+          await rename(from, to);
+          if (expected === "replacement") await fs.writeFile(lock, expected, { flag: "wx" });
+        }}));
+        const { withAlertLock } = await import("../src/alerts.ts");
+        const result = await withAlertLock(async () => "entered", lock);
+        if (result !== undefined) throw new Error("Unexpected alert pass: " + result);
+      `, lock, expected], { cwd: import.meta.dir, stderr: "pipe" });
+      expect(await new Response(child.stderr).text()).toBe("");
+      expect(await child.exited).toBe(0);
+      expect(await Bun.file(lock).text()).toBe(expected);
+      expect(await readdir(dir)).toEqual(["alerts.json.lock"]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

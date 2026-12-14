@@ -1,8 +1,6 @@
-import { dlopen, read, type FFIFunction } from "bun:ffi";
 import { randomUUID } from "node:crypto";
-import { mkdir, open, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { constants } from "node:os";
-import { dirname } from "node:path";
+import { link, mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { cachePath, readJson, writeJson } from "./cache.ts";
 import { exec } from "./exec.ts";
 import { formatAge, formatDuration, formatPct, GLYPHS, stateForPct, THRESHOLDS } from "./state.ts";
@@ -165,20 +163,62 @@ export async function saveState(state: AlertState, path = stateFile()): Promise<
 
 /** A leftover marker can be reclaimed after this long. */
 const LOCK_STALE_MS = 60_000;
-const LOCK_EX = 2;
-const LOCK_NB = 4;
 
-const flockSignature = { args: ["i32", "i32"], returns: "i32" } satisfies FFIFunction;
-const errnoSignature = { returns: "ptr" } satisfies FFIFunction;
-const libc = process.platform === "darwin"
-  ? dlopen("/usr/lib/libSystem.B.dylib", { flock: flockSignature, __error: errnoSignature }).symbols
-  : dlopen("libc.so.6", { flock: flockSignature, __errno_location: errnoSignature }).symbols;
+function hasCode(error: unknown, ...codes: string[]): boolean {
+  return codes.includes((error as NodeJS.ErrnoException).code ?? "");
+}
 
-function tryLockDirectory(fd: number): boolean {
-  if (libc.flock(fd, LOCK_EX | LOCK_NB) === 0) return true;
-  const errno = read.i32("__error" in libc ? libc.__error()! : libc.__errno_location()!, 0);
-  if (errno === constants.errno.EWOULDBLOCK || errno === constants.errno.EINTR) return false;
-  throw new Error(`Cannot lock the alert state directory (errno ${errno})`);
+async function releaseGuard(guard: string, owner: string): Promise<void> {
+  await rm(join(guard, owner), { force: true });
+  try {
+    // A new owner may already have published its nonempty directory.
+    await rmdir(guard);
+  } catch (error) {
+    if (!hasCode(error, "ENOENT", "ENOTEMPTY", "EEXIST")) throw error;
+  }
+}
+
+function guardOwnerDied(owner: string): boolean {
+  const match = /^([1-9]\d*)-[0-9a-f-]{36}$/.exec(owner);
+  if (!match) return false;
+  try {
+    process.kill(Number(match[1]), 0);
+    return false;
+  } catch (error) {
+    return hasCode(error, "ESRCH");
+  }
+}
+
+/** Publishes the owner atomically. A rename cannot replace a nonempty guard. */
+async function claimGuard(guard: string, owner: string): Promise<boolean> {
+  const candidate = `${guard}-${owner}`;
+  await mkdir(candidate);
+  let installed = false;
+  try {
+    await writeFile(join(candidate, owner), "", { flag: "wx" });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await rename(candidate, guard);
+        installed = true;
+        return true;
+      } catch (error) {
+        if (!hasCode(error, "ENOTEMPTY", "EEXIST")) throw error;
+      }
+      if (attempt === 1) return false;
+
+      const owners = await readdir(guard).catch((error) => {
+        if (!hasCode(error, "ENOENT")) throw error;
+        return [];
+      });
+      const previous = owners[0];
+      if (!previous) continue;
+      if (owners.length !== 1 || !guardOwnerDied(previous)) return false;
+      await releaseGuard(guard, previous);
+    }
+    return false;
+  } finally {
+    if (!installed) await rm(candidate, { recursive: true, force: true });
+  }
 }
 
 /** Creates the lock file only if it does not exist yet; false when it does. */
@@ -187,46 +227,68 @@ async function createLock(path: string, token: string): Promise<boolean> {
     await writeFile(path, token, { flag: "wx" });
     return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    if (hasCode(error, "EEXIST")) return false;
     throw error;
   }
 }
 
+async function acquireMarker(path: string, owner: string): Promise<boolean> {
+  const tombstone = `${path}.stale-${owner}`;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (await createLock(path, owner)) return true;
+    const held = await stat(path, { bigint: true }).catch((error) => {
+      if (!hasCode(error, "ENOENT")) throw error;
+    });
+    if (!held) continue;
+    if (Date.now() - Number(held.mtimeMs) < LOCK_STALE_MS) return false;
+
+    try {
+      await rename(path, tombstone);
+    } catch (error) {
+      if (hasCode(error, "ENOENT")) continue;
+      throw error;
+    }
+
+    const moved = await stat(tombstone, { bigint: true });
+    const sameMarker = held.dev === moved.dev && held.ino === moved.ino && held.mtimeNs === moved.mtimeNs;
+    if (!sameMarker) {
+      // Preserve a different file without overwriting any replacement.
+      try {
+        await link(tombstone, path);
+      } catch (error) {
+        if (!hasCode(error, "EEXIST")) throw error;
+      }
+    }
+    await rm(tombstone, { force: true });
+    return sameMarker && await createLock(path, owner);
+  }
+  return false;
+}
+
 /**
- * Runs `fn` under an exclusive lock on the alert state directory. The
- * directory inode stays in place as alerts.json.lock is created or removed,
- * so takeover and release are serialized with notification delivery. A
- * contender skips without waiting. A marker left behind can be reclaimed
- * after a minute once the OS lock is available.
+ * The per-lock guard stays held through the alert pass, including any gap
+ * while a stale marker is moved aside. A contender skips without waiting.
+ * After a crash, a leftover marker is eligible for takeover after a minute.
  */
 export async function withAlertLock<T>(
   fn: () => Promise<T>, path = `${stateFile()}.lock`,
 ): Promise<T | undefined> {
-  const directory = dirname(path);
-  await mkdir(directory, { recursive: true });
-  const handle = await open(directory, "r");
+  await mkdir(dirname(path), { recursive: true });
+  const owner = `${process.pid}-${randomUUID()}`;
+  const guard = `${path}.guard`;
+  if (!(await claimGuard(guard, owner))) return undefined;
   try {
-    if (!tryLockDirectory(handle.fd)) return undefined;
-
-    const token = `${process.pid}:${randomUUID()}`;
-    if (!(await createLock(path, token))) {
-      const held = await stat(path).catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== "ENOENT") throw error;
-      });
-      if (held) {
-        if (Date.now() - held.mtimeMs < LOCK_STALE_MS) return undefined;
-        await rm(path, { force: true });
-      }
-      if (!(await createLock(path, token))) return undefined;
-    }
-
+    if (!(await acquireMarker(path, owner))) return undefined;
     try {
       return await fn();
     } finally {
-      if ((await readFile(path, "utf8").catch(() => "")) === token) await rm(path, { force: true });
+      const held = await readFile(path, "utf8").catch((error) => {
+        if (!hasCode(error, "ENOENT")) throw error;
+      });
+      if (held === owner) await rm(path, { force: true });
     }
   } finally {
-    await handle.close();
+    await releaseGuard(guard, owner);
   }
 }
 
