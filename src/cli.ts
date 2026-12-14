@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { deliverAlerts, loadState, saveState } from "./alerts.ts";
+import { deliverAlerts, loadState, saveState, withAlertLock } from "./alerts.ts";
 import { adapters, collectAll } from "./collect.ts";
 import type { HarnessId } from "./types.ts";
 
@@ -41,7 +41,7 @@ async function main(argv: string[]): Promise<number> {
 
   // Only a full refresh evaluates alerts; a partial one would race it over the state.
   if (!values["no-alerts"] && !only) {
-    await saveState(await deliverAlerts(reports, await loadState(), now));
+    await withAlertLock(async () => saveState(await deliverAlerts(reports, await loadState(), now)));
   }
 
   process.stdout.write(JSON.stringify(reports, null, 2) + "\n");

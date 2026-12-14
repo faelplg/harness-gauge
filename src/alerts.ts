@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 import { cachePath, readJson, writeJson } from "./cache.ts";
 import { exec } from "./exec.ts";
 import { formatAge, formatDuration, formatPct, GLYPHS, stateForPct, THRESHOLDS } from "./state.ts";
@@ -156,6 +159,46 @@ export async function loadState(path = stateFile()): Promise<AlertState> {
 
 export async function saveState(state: AlertState, path = stateFile()): Promise<void> {
   await writeJson(path, state);
+}
+
+/** A lock this old belongs to a run that died; a normal alert pass takes seconds. */
+const LOCK_STALE_MS = 60_000;
+
+/** Creates the lock file only if it does not exist yet; false when it does. */
+async function createLock(path: string, token: string): Promise<boolean> {
+  try {
+    await writeFile(path, token, { flag: "wx" });
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw error;
+  }
+}
+
+/**
+ * Runs `fn` while holding a lock file next to the alert state, so two
+ * overlapping refreshes (the pill's and a manual CLI run) cannot both send the
+ * same threshold. When another run holds a fresh lock this one skips its
+ * alerts and resolves to undefined without waiting. A lock older than a
+ * minute is taken over.
+ */
+export async function withAlertLock<T>(
+  fn: () => Promise<T>, path = `${stateFile()}.lock`,
+): Promise<T | undefined> {
+  await mkdir(dirname(path), { recursive: true });
+  const token = `${process.pid}:${randomUUID()}`;
+  if (!(await createLock(path, token))) {
+    const held = await stat(path).catch(() => undefined);
+    if (held && Date.now() - held.mtimeMs < LOCK_STALE_MS) return undefined;
+    await rm(path, { force: true });
+    if (!(await createLock(path, token))) return undefined;
+  }
+  try {
+    return await fn();
+  } finally {
+    // Remove only our own lock, in case a slow run had it taken over.
+    if ((await readFile(path, "utf8").catch(() => "")) === token) await rm(path, { force: true });
+  }
 }
 
 /** Shows a macOS notification; resolves to whether osascript succeeded. */

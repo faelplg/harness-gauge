@@ -15,7 +15,7 @@ import {
   readIdeAccessToken,
   sessionCookie,
 } from "../src/adapters/cursor.ts";
-import { deliverAlerts, evaluateAlerts, loadState, saveState, type Alert } from "../src/alerts.ts";
+import { deliverAlerts, evaluateAlerts, loadState, saveState, withAlertLock, type Alert } from "../src/alerts.ts";
 import { worstPct, type HarnessId, type HarnessReport } from "../src/types.ts";
 
 const now = new Date("2026-10-10T03:00:00Z");
@@ -1101,6 +1101,47 @@ describe("alerts", () => {
       expect(await readdir(join(cache, "quota-pill")).catch(() => [])).toEqual([]);
     } finally {
       await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  test("a run skips its alerts while another run holds the lock", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "quota-pill-alerts-"));
+    try {
+      const lock = join(dir, "alerts.json.lock");
+      const sent: Alert[] = [];
+      const send = async (a: Alert) => (sent.push(a), true);
+      const pass = () => deliverAlerts([report(82)], {}, at, send);
+      const inner = await withAlertLock(async () => {
+        const second = await withAlertLock(pass, lock);
+        expect(second).toBeUndefined();
+        expect(sent).toEqual([]);
+        return "held";
+      }, lock);
+      expect(inner).toBe("held");
+      expect(await readdir(dir)).toEqual([]);
+      // Once released, the next run takes the lock and sends.
+      await withAlertLock(pass, lock);
+      expect(sent.map((a) => a.title)).toEqual(["▲ Claude Code"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("takes over an alert lock left by a run that died", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "quota-pill-alerts-"));
+    try {
+      const lock = join(dir, "alerts.json.lock");
+      await writeFile(lock, "dead");
+      const old = new Date(Date.now() - 2 * 60_000);
+      await utimes(lock, old, old);
+      expect(await withAlertLock(async () => "ran", lock)).toBe("ran");
+      expect(await readdir(dir)).toEqual([]);
+
+      // A fresh lock is respected.
+      await writeFile(lock, "alive");
+      expect(await withAlertLock(async () => "ran", lock)).toBeUndefined();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
   });
 
