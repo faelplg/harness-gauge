@@ -71,7 +71,7 @@ struct Backing: View {
 }
 
 /// The collapsed pill: the worst-state glyph, then one row per harness, such
-/// as `CC ✓ 62% · 3m`. Shared by the live panel and the captures.
+/// as `CC ✓ 62% · 3m ago`. Shared by the live panel and the captures.
 struct PillSummary: View {
     let rows: [GaugeRow]
 

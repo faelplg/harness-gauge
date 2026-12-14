@@ -17,7 +17,7 @@ struct ModelTests {
         let now = try Date("2026-10-10T03:00:00Z", strategy: .iso8601)
         let row = try #require(Gauge.rows(reports: [report], now: now).first)
         #expect(row.state == .stale)
-        #expect(row.text == "stale · 3d")
+        #expect(row.text == "stale · 3d ago")
         #expect(!row.text.contains("91"))
         #expect(report.windows.first?.usedPct == 91)
         #expect(report.message == "Updates when you use Claude Code.")
@@ -38,7 +38,7 @@ struct ModelTests {
         #expect(reports.first?.status == .unavailable)
         let now = try Date("2026-10-10T03:00:00Z", strategy: .iso8601)
         let rows = Gauge.rows(reports: reports, now: now)
-        #expect(rows.map(\.text) == ["–", "42% · 2m"])
+        #expect(rows.map(\.text) == ["–", "42% · 2m ago"])
         #expect(rows.map(\.state) == [.stale, .ok])
     }
 

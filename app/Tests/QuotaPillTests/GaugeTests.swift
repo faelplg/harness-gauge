@@ -38,13 +38,19 @@ struct GaugeTests {
     @Test func rowsShowIntegerPercentAndDataAge() throws {
         let rows = Gauge.rows(reports: [try report(pct: 62.9), try report("codex", pct: 82, minutesAgo: 0)], now: now)
         #expect(rows.map(\.short) == ["CC", "CX"])
-        #expect(rows.map(\.text) == ["62% · 3m", "82% · now"])
+        #expect(rows.map(\.text) == ["62% · 3m ago", "82% · just now"])
         #expect(rows.map(\.state) == [.ok, .warn])
+        // The age is marked as past, so it does not read as a countdown to a reset.
+        #expect(rows.map(\.accessibilityLabel) == ["Claude Code: OK, 62% · 3m ago", "Codex: Warn, 82% · just now"])
+    }
+
+    @Test func rowAgesAreMarkedAsPast() {
+        #expect(["now", "3m", "2h", "3d"].map(Format.ago) == ["just now", "3m ago", "2h ago", "3d ago"])
     }
 
     @Test func aRoundedUpPercentNeverShowsTheNextState() throws {
         let row = try #require(Gauge.rows(reports: [try report(pct: 79.6)], now: now).first)
-        #expect(row.text == "79% · 3m")
+        #expect(row.text == "79% · 3m ago")
         #expect(row.state == .ok)
     }
 
@@ -57,11 +63,11 @@ struct GaugeTests {
     @Test func aReadingThatAgesPastAnHourTurnsStaleWithTheLiveClock() throws {
         // Collected fresh (status "ok") 59 minutes after capture, rendered later.
         let reading = try report(pct: 82, minutesAgo: 59)
-        #expect(Gauge.rows(reports: [reading], now: now).first?.text == "82% · 59m")
+        #expect(Gauge.rows(reports: [reading], now: now).first?.text == "82% · 59m ago")
         let later = now.addingTimeInterval(60)
         let row = try #require(Gauge.rows(reports: [reading], now: later).first)
         #expect(row.state == .stale)
-        #expect(row.text == "stale · 1h")
+        #expect(row.text == "stale · 1h ago")
         #expect(Gauge.isStale(reading, now: later))
         #expect(!Gauge.isStale(reading, now: now))
         // The expanded panel reads the same clock: no note while fresh, then the live age.
@@ -73,11 +79,11 @@ struct GaugeTests {
         let stale = try report(status: "stale", pct: 91, minutesAgo: 3 * 24 * 60, staleAge: "3d")
         let row = try #require(Gauge.rows(reports: [stale], now: now).first)
         #expect(row.state == .stale)
-        #expect(row.text == "stale · 3d")
+        #expect(row.text == "stale · 3d ago")
         #expect(!row.text.contains("%"))
 
         let withoutTimestamp = try report(status: "stale", pct: 91, minutesAgo: nil, staleAge: "6h")
-        #expect(Gauge.rows(reports: [withoutTimestamp], now: now).first?.text == "stale · 6h")
+        #expect(Gauge.rows(reports: [withoutTimestamp], now: now).first?.text == "stale · 6h ago")
 
         let withoutAnyAge = try report(status: "stale", pct: 91, minutesAgo: nil)
         let unknown = try #require(Gauge.rows(reports: [withoutAnyAge], now: now).first)

@@ -51,7 +51,7 @@ enum GaugeState: Int, Comparable, CaseIterable, Sendable {
     var textColor: RGB { self == .stale ? Palette.dimmed : Palette.text }
 }
 
-/// One harness row in the pill, such as `CC ✓ 62% · 3m`.
+/// One harness row in the pill, such as `CC ✓ 62% · 3m ago`.
 struct GaugeRow: Identifiable, Equatable, Sendable {
     let harness: String
     let short: String
@@ -109,12 +109,12 @@ enum Gauge {
         case .unavailable:
             return (.stale, "–")
         case .stale:
-            return (.stale, age(of: report, now: now).map { "stale · \($0)" } ?? "age unknown")
+            return (.stale, age(of: report, now: now).map { "stale · \(Format.ago($0))" } ?? "age unknown")
         case .ok:
             guard let pct = report.worstPct else { return (.stale, "–") }
             // Without a timestamp the age cannot be shown, so the % is not either.
             guard let asOf = report.dataAsOf else { return (.stale, "age unknown") }
-            let age = Format.age(asOf, now: now)
+            let age = Format.ago(Format.age(asOf, now: now))
             if isStale(report, now: now) { return (.stale, "stale · \(age)") }
             return (GaugeState(pct: pct), "\(Format.pct(pct)) · \(age)")
         }

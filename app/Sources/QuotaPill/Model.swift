@@ -56,6 +56,12 @@ enum Format {
         return hours < 24 ? "\(hours)h" : "\(hours / 24)d"
     }
 
+    /// A compact age marked as past for the pill row, so it never reads as a
+    /// countdown: "just now", "3m ago", "2h ago", "3d ago".
+    static func ago(_ age: String) -> String {
+        age == "now" ? "just now" : "\(age) ago"
+    }
+
     /// Time until a reset, as in the notifications: "45m", "2h 10m", "3d 4h".
     static func relative(to target: Date, from now: Date = .now) -> String {
         let minutes = max(0, Int((target.timeIntervalSince(now) / 60).rounded(.down)))
