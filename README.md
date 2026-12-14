@@ -6,6 +6,8 @@ A floating macOS pill that shows how much of your GitHub Copilot, Codex, Claude 
 
 Each number in the top row is the fullest window for that harness, in %. `–` means the source is currently unavailable, and `!` means an error occurred. Numbers are blue, turn orange at 80%, and red at 95%. When a threshold is crossed, macOS shows one notification per threshold in each reset cycle.
 
+Claude Code and Codex readings become stale at six hours, beyond the five-hour short window. The top row shows their age (for example, `○2d`), and the expanded panel keeps the recorded percentages and the time they were measured.
+
 The pill stays visible over full-screen apps. Hover over it to see usage details. Click a section to open that service's usage page, or click the Antigravity heading to open its app. You can drag the pill, and its position is saved. The ↻ in the footer refreshes all sources, while the ↻ shown when hovering over a section refreshes only that harness. For Codex and Claude Code, this rereads local usage data. New measurements appear after the respective tool records them. Right-click offers "Refresh now" and "Quit".
 
 You only need the harnesses you actually use. The others show `–`.

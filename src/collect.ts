@@ -8,7 +8,7 @@ import { UnavailableError, type Adapter, type CollectOptions, type HarnessId, ty
 export const adapters: Adapter[] = [copilot, codex, claude, antigravity, cursor];
 
 const TIMEOUT_MS = 12_000;
-const STALE_AFTER_HOURS = 1;
+const STALE_AFTER_HOURS = 6;
 
 async function run(adapter: Adapter, now: Date, options: CollectOptions): Promise<HarnessReport> {
   const base = { harness: adapter.harness, name: adapter.name, short: adapter.short };
@@ -23,8 +23,8 @@ async function run(adapter: Adapter, now: Date, options: CollectOptions): Promis
         throw new UnavailableError(`The recorded ${adapter.name} usage has an invalid timestamp.`);
       }
       if (ageHours >= STALE_AFTER_HOURS) {
-        const age = ageHours < 24 ? `${Math.floor(ageHours)}h` : `${Math.floor(ageHours / 24)}d`;
-        return { ...base, ...report, status: "stale", message: `Stale (${age} old)` };
+        const staleAge = ageHours < 24 ? `${Math.floor(ageHours)}h` : `${Math.floor(ageHours / 24)}d`;
+        return { ...base, ...report, status: "stale", staleAge };
       }
     }
     return { ...base, ...report };

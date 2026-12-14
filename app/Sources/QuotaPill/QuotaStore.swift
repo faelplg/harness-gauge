@@ -75,7 +75,8 @@ final class QuotaStore {
                 let previous = reports[index]
                 reports[index] = HarnessReport(
                     harness: previous.harness, name: previous.name, short: previous.short,
-                    status: .error, plan: nil, windows: [], message: error.localizedDescription, dataAsOf: nil
+                    status: .error, plan: nil, windows: [], message: error.localizedDescription,
+                    dataAsOf: nil, staleAge: nil
                 )
             }
         }

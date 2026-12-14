@@ -133,19 +133,11 @@ private extension PillView {
         .frame(height: 28)
     }
 
-    @ViewBuilder
     private func indicator(for report: HarnessReport) -> some View {
-        if report.status == .error {
-            Text("!").foregroundStyle(Palette.critical)
-        } else if let headline = report.staleHeadline {
-            Text(headline).foregroundStyle(.secondary)
-        } else if let pct = report.worstPct {
-            Text("\(Int(pct.rounded()))")
-                .foregroundStyle(Level(pct).color)
-                .contentTransition(.numericText(value: pct))
-        } else {
-            Text("–").foregroundStyle(.tertiary)
-        }
+        let headline = report.headline
+        return Text(headline.text)
+            .foregroundStyle(headline.style)
+            .contentTransition(headline.transition)
     }
 
     private var details: some View {
@@ -228,13 +220,13 @@ private struct SectionView: View {
                     .animation(.easeOut(duration: 0.15), value: isHovered)
             }
 
-            if report.status == .ok {
+            if report.status == .ok || report.status == .stale {
                 if report.windows.isEmpty {
                     note("No active limits.")
                 } else if isAntigravity {
                     AntigravityWindows(windows: report.windows)
                 } else {
-                    ForEach(report.windows) { WindowRow(window: $0) }
+                    ForEach(report.windows) { WindowRow(window: $0, isStale: report.status == .stale) }
                 }
                 if let caveat {
                     note(caveat)
@@ -262,7 +254,12 @@ private struct SectionView: View {
     }
 
     private var caveat: String? {
-        let parts = [report.dataAsOf.map { "Data from \(Format.clock($0))" }, report.message].compactMap { $0 }
+        let freshness = report.staleAge.map { "Stale (\($0) old)" } ?? "Stale"
+        let parts = [
+            report.status == .stale ? freshness : nil,
+            report.dataAsOf.map { "Data from \(Format.clock($0))" },
+            report.message,
+        ].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
@@ -357,23 +354,25 @@ private struct PressableStyle: ButtonStyle {
 
 private struct WindowRow: View {
     let window: QuotaWindow
+    var isStale = false
 
     var body: some View {
+        let color: Color? = isStale ? .secondary : window.level?.color
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline) {
                 Text(window.label)
                     .foregroundStyle(.primary)
                 Spacer(minLength: 8)
-                if let pct = window.usedPct, let level = window.level {
+                if let pct = window.usedPct, let color {
                     Text("\(Int(pct.rounded()))%")
                         .monospacedDigit()
-                        .foregroundStyle(level.color)
+                        .foregroundStyle(color)
                 }
             }
             .font(.system(size: 12))
 
-            if let pct = window.usedPct, let level = window.level {
-                ProgressBar(fraction: pct / 100, color: level.color)
+            if let pct = window.usedPct, let color {
+                ProgressBar(fraction: pct / 100, color: color)
             }
 
             if window.resetsAt != nil || window.detail != nil {

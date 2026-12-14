@@ -8,14 +8,29 @@ struct ModelTests {
         {
           "harness": "claude", "name": "Claude Code", "short": "CC", "status": "stale",
           "windows": [{"id": "seven_day", "label": "Week", "usedPct": 91}],
-          "message": "Stale (3d old)", "dataAsOf": "2026-10-07T03:00:00Z"
+          "message": "Updates when you use Claude Code.", "dataAsOf": "2026-10-07T03:00:00Z", "staleAge": "3d"
         }
         """#
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let report = try decoder.decode(HarnessReport.self, from: Data(json.utf8))
-        #expect(report.staleHeadline == "Stale (3d old)")
-        #expect(report.worstPct == nil)
+        #expect(report.headline.text == "○3d")
+        #expect(report.windows.first?.usedPct == 91)
+        #expect(report.message == "Updates when you use Claude Code.")
+    }
+
+    @Test func anUnknownStatusLeavesOtherHeadlinesUsable() throws {
+        let json = #"""
+        [
+          {"harness": "claude", "name": "Claude Code", "short": "CC", "status": "future_status",
+           "windows": [{"id": "seven_day", "label": "Week", "usedPct": 91}]},
+          {"harness": "codex", "name": "Codex", "short": "CX", "status": "ok",
+           "windows": [{"id": "primary", "label": "Week", "usedPct": 42}]}
+        ]
+        """#
+        let reports = try JSONDecoder().decode([HarnessReport].self, from: Data(json.utf8))
+        #expect(reports.first?.status == .unavailable)
+        #expect(reports.map { $0.headline.text } == ["–", "42"])
     }
 
     @Test func decodesUnlimitedSpendAndExcludesBalancesFromTheHeadline() throws {

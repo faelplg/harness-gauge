@@ -24,6 +24,8 @@ export interface HarnessReport {
   message?: string;
   /** When the underlying data was produced, if older than the fetch itself. */
   dataAsOf?: Date;
+  /** Compact age of a stale reading, such as "6h" or "2d". */
+  staleAge?: string;
 }
 
 export interface CollectOptions {

@@ -27,13 +27,14 @@ export function evaluateAlerts(reports: HarnessReport[], previous: AlertState) {
     if (![...present].some((prefix) => key.startsWith(prefix))) next[key] = value;
   }
   for (const report of reports) {
-    if (report.status !== "ok") {
+    if (report.status !== "ok" && report.status !== "stale") {
       // Keep state for sources that are temporarily unreachable.
       for (const [key, value] of Object.entries(previous)) {
         if (key.startsWith(`${report.harness}:`)) next[key] = value;
       }
       continue;
     }
+    // A stale reading is still a lower bound on usage within an unreset window.
     for (const window of report.windows) {
       if (window.creditBalance || window.usedPct === null) continue;
       const usedPct = window.usedPct;
