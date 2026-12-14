@@ -95,7 +95,7 @@ Quota Pill has no server or telemetry. Its sources use the following local data 
 ## Development
 
 ```sh
-bun start           # JSON report without alerts (accepts --only <harness>; --text for one line per harness, honours NO_COLOR)
+bun start           # JSON report without alerts (accepts --only <harness>)
 bun run captures /tmp/qp-captures   # renders the pill in each state from fixtures to PNG, with contrast numbers
 bun run pill        # builds and runs the pill once in the foreground
 bun test
