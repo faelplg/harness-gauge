@@ -8,7 +8,7 @@ import { UnavailableError, type Adapter, type CollectOptions, type HarnessId, ty
 export const adapters: Adapter[] = [copilot, codex, claude, antigravity, cursor];
 
 const TIMEOUT_MS = 12_000;
-const STALE_AFTER_HOURS = 6;
+const STALE_AFTER_HOURS = 1;
 
 async function run(adapter: Adapter, now: Date, options: CollectOptions): Promise<HarnessReport> {
   const base = { harness: adapter.harness, name: adapter.name, short: adapter.short };

@@ -58,14 +58,14 @@ describe("claude", () => {
   });
 
   test.each([
-    [5, "ok"],
-    [6, "stale"],
-  ] as const)("reports a %ih-old snapshot as %s", async (age, status) => {
+    [59, "ok"],
+    [60, "stale"],
+  ] as const)("reports a %i-minute-old snapshot as %s", async (ageMinutes, status) => {
     const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
     try {
       const time = Date.now();
       await Bun.write(snapshotPath(home), JSON.stringify({
-        capturedAt: new Date(time - age * HOUR_MS),
+        capturedAt: new Date(time - ageMinutes * 60_000),
         rateLimits: [{ kind: "seven_day", percentUsed: 91, resetsAt: new Date(time + 24 * HOUR_MS) }],
       }));
       expect((await collectSnapshot(home, "claude")).status).toBe(status);
