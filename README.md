@@ -8,7 +8,7 @@ Claude Code and Codex readings become stale at one hour. Their row shows `○ st
 
 The pill stays visible over full-screen apps. Hover over it to see usage details. Click a section to open that service's usage page. You can drag the pill, and its position is saved. The ↻ in the footer refreshes all sources, while the ↻ shown when hovering over a section refreshes only that harness. For Codex and Claude Code, this rereads local usage data. New measurements appear after the respective tool records them. Right-click offers "Refresh now" and "Quit".
 
-You only need the harnesses you actually use. The others show `–`.
+You only need the harnesses you actually use. A harness without recorded usage shows `○ –`.
 
 ## Requirements
 
