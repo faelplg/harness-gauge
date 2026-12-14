@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { clampPct, UnavailableError, type Adapter, type QuotaWindow } from "../types.ts";
 
 interface RawWindow {
-  used_percent?: number;
+  used_percent?: unknown;
   window_minutes?: number;
   resets_at?: number;
 }
@@ -55,13 +55,17 @@ export function parseCodex(snapshot: CodexSnapshot, now: Date) {
     primary: snapshot.rateLimits.primary,
     secondary: snapshot.rateLimits.secondary,
   })) {
-    if (!raw || raw.used_percent === undefined) continue;
+    if (!raw) continue;
+    const usedPct = raw.used_percent;
+    if (typeof usedPct !== "number" || !Number.isFinite(usedPct)) {
+      throw new UnavailableError("Codex recorded an invalid usage percentage. Use Codex to refresh it.");
+    }
     const resetsAt = raw.resets_at ? new Date(raw.resets_at * 1000) : undefined;
     const expired = resetsAt !== undefined && resetsAt <= now;
     windows.push({
       id,
       label: windowLabel(raw.window_minutes),
-      usedPct: expired ? 0 : clampPct(raw.used_percent),
+      usedPct: expired ? 0 : clampPct(usedPct),
       resetsAt: expired ? undefined : resetsAt,
       detail: expired ? "reset since last use" : undefined,
     });

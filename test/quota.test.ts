@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { platform, tmpdir } from "node:os";
 import { join } from "node:path";
 import { snapshotPath } from "../plugins/quota-pill/hooks/snapshot.ts";
@@ -16,11 +16,83 @@ import {
   sessionCookie,
 } from "../src/adapters/cursor.ts";
 import { evaluateAlerts } from "../src/alerts.ts";
-import { worstPct, type HarnessReport } from "../src/types.ts";
+import { worstPct, type HarnessId, type HarnessReport } from "../src/types.ts";
 
 const now = new Date("2026-10-10T03:00:00Z");
+const HOUR_MS = 60 * 60 * 1000;
+
+async function collectSnapshot(home: string, harness: HarnessId): Promise<HarnessReport> {
+  const child = Bun.spawn([process.execPath, "src/cli.ts", "--only", harness, "--no-alerts"], {
+    cwd: join(import.meta.dir, ".."),
+    // The plugin snapshot stays under HOME even when alert caching uses XDG_CACHE_HOME.
+    env: { ...Bun.env, HOME: home, CODEX_HOME: join(home, ".codex"), XDG_CACHE_HOME: join(home, "elsewhere") },
+    stdout: "pipe",
+  });
+  const output = await new Response(child.stdout).text();
+  expect(await child.exited).toBe(0);
+  const [report] = JSON.parse(output) as HarnessReport[];
+  return report!;
+}
 
 describe("claude", () => {
+  test("marks a three-day-old snapshot stale even before the window resets", async () => {
+    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    try {
+      const time = Date.now();
+      const capturedAt = new Date(time - 72 * HOUR_MS).toISOString();
+      const resetsAt = new Date(time + 24 * HOUR_MS).toISOString();
+      await Bun.write(snapshotPath(home), JSON.stringify({
+        capturedAt,
+        rateLimits: [{ kind: "seven_day", percentUsed: 91, resetsAt }],
+      }));
+      expect(await collectSnapshot(home, "claude")).toMatchObject({
+        status: "stale",
+        staleAge: "3d",
+        message: "Updates when you use Claude Code.",
+        dataAsOf: capturedAt,
+        windows: [{ id: "seven_day", usedPct: 91, resetsAt }],
+      });
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  test.each([
+    [59, "ok"],
+    [60, "stale"],
+  ] as const)("reports a %i-minute-old snapshot as %s", async (ageMinutes, status) => {
+    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    try {
+      const time = Date.now();
+      await Bun.write(snapshotPath(home), JSON.stringify({
+        capturedAt: new Date(time - ageMinutes * 60_000),
+        rateLimits: [{ kind: "seven_day", percentUsed: 91, resetsAt: new Date(time + 24 * HOUR_MS) }],
+      }));
+      expect((await collectSnapshot(home, "claude")).status).toBe(status);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  test.each([
+    ["a string", { percentUsed: "91" }],
+    ["missing", {}],
+  ])("reports unavailable when the usage percentage is %s", async (_, usage) => {
+    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    try {
+      const time = Date.now();
+      await Bun.write(snapshotPath(home), JSON.stringify({
+        capturedAt: new Date(time - 72 * HOUR_MS),
+        rateLimits: [{ kind: "seven_day", resetsAt: new Date(time + 24 * HOUR_MS), ...usage }],
+      }));
+      const report = await collectSnapshot(home, "claude");
+      expect(report.status).toBe("unavailable");
+      expect(report.windows).toEqual([]);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
   test("resets windows whose recorded reset time has passed", () => {
     const { windows, dataAsOf } = parseClaude(
       {
@@ -58,24 +130,17 @@ describe("claude", () => {
 
   test("the collector reads the snapshot under HOME and explains an empty one", async () => {
     const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
-    const collect = async () => {
-      const cli = join(import.meta.dir, "..", "src", "cli.ts");
-      const child = Bun.spawn([process.execPath, cli, "--only", "claude", "--no-alerts"], {
-        // A different XDG_CACHE_HOME must not move the snapshot the plugin writes.
-        env: { ...Bun.env, HOME: home, XDG_CACHE_HOME: join(home, "elsewhere") },
-        stdout: "pipe",
-      });
-      const [report] = JSON.parse(await new Response(child.stdout).text()) as HarnessReport[];
-      return report!;
-    };
+    const collect = () => collectSnapshot(home, "claude");
     const write = (rateLimits: unknown[]) =>
-      Bun.write(snapshotPath(home), JSON.stringify({ capturedAt: now.toISOString(), rateLimits }));
+      Bun.write(snapshotPath(home), JSON.stringify({ capturedAt: new Date().toISOString(), rateLimits }));
     try {
       expect((await collect()).message).toStartWith("No Claude Code usage recorded yet");
       await write([]);
       expect((await collect()).message).toContain("only on Pro and Max plans");
       await write([{ kind: "five_hour", percentUsed: 12 }]);
-      expect((await collect()).windows.map((w) => w.usedPct)).toEqual([12]);
+      const fresh = await collect();
+      expect(fresh.status).toBe("ok");
+      expect(fresh.windows.map((w) => w.usedPct)).toEqual([12]);
     } finally {
       await rm(home, { recursive: true, force: true });
     }
@@ -301,6 +366,54 @@ fi
 describe("codex", () => {
   const event = (ts: string, rateLimits: unknown) =>
     JSON.stringify({ timestamp: ts, type: "event_msg", payload: { type: "token_count", rate_limits: rateLimits } });
+
+  test("marks a two-day-old session snapshot stale even before the window resets", async () => {
+    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    try {
+      const time = Date.now();
+      const timestamp = new Date(time - 48 * HOUR_MS);
+      const day = timestamp.toISOString().slice(0, 10).split("-");
+      const path = join(home, ".codex", "sessions", ...day, "session.jsonl");
+      const resetsAt = Math.floor((time + 24 * HOUR_MS) / 1000);
+      await Bun.write(path, event(timestamp.toISOString(), {
+        primary: { used_percent: 84, window_minutes: 10080, resets_at: resetsAt },
+      }) + "\n");
+      await utimes(path, timestamp, timestamp);
+      expect(await collectSnapshot(home, "codex")).toMatchObject({
+        status: "stale",
+        staleAge: "2d",
+        message: "Updates when you use Codex.",
+        dataAsOf: timestamp.toISOString(),
+        windows: [{ id: "primary", usedPct: 84, resetsAt: new Date(resetsAt * 1000).toISOString() }],
+      });
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  test.each([
+    ["a string", "84"],
+    ["null", null],
+    ["missing", undefined],
+  ])("reports unavailable when the usage percentage is %s", async (_, usedPercent) => {
+    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    try {
+      const path = join(home, ".codex", "sessions", "session.jsonl");
+      await Bun.write(path, event(new Date().toISOString(), {
+        primary: { used_percent: usedPercent, window_minutes: 300 },
+      }) + "\n");
+      expect(await collectSnapshot(home, "codex")).toMatchObject({ status: "unavailable", windows: [] });
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  test("rejects a non-finite usage percentage", () => {
+    expect(() => parseCodex({
+      timestamp: now,
+      rateLimits: { primary: { used_percent: Infinity } },
+    }, now)).toThrow("Codex recorded an invalid usage percentage.");
+  });
 
   test("uses the last complete event with rate limits", () => {
     const jsonl = [
@@ -839,6 +952,17 @@ describe("alerts", () => {
 
     const nextCycle = evaluateAlerts([report(81, new Date("2026-10-10T10:30:00Z"))], critical.next);
     expect(nextCycle.alerts).toHaveLength(1);
+  });
+
+  test("notifies once when a stale weekly reading crossed 95%", () => {
+    const stale: HarnessReport = {
+      ...report(96),
+      status: "stale",
+      windows: [{ id: "seven_day", label: "Week", usedPct: 96, resetsAt: new Date("2026-10-16T14:00:00Z") }],
+    };
+    const first = evaluateAlerts([stale], {});
+    expect(first.alerts.map((alert) => alert.body)).toEqual(["Week crossed 95%."]);
+    expect(evaluateAlerts([stale], first.next).alerts).toEqual([]);
   });
 
   test("keeps state for sources left out of a partial refresh", () => {

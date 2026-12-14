@@ -2,7 +2,11 @@ import AppKit
 import SwiftUI
 
 enum ReportStatus: String, Decodable {
-    case ok, unavailable, error
+    case ok, stale, unavailable, error
+
+    init(from decoder: Decoder) throws {
+        self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unavailable
+    }
 }
 
 struct QuotaWindow: Decodable, Identifiable, Equatable {
@@ -27,13 +31,39 @@ struct HarnessReport: Decodable, Identifiable, Equatable {
     let windows: [QuotaWindow]
     let message: String?
     let dataAsOf: Date?
+    let staleAge: String?
 
     var id: String { harness }
+
+    var headline: QuotaHeadline {
+        switch status {
+        case .error:
+            return QuotaHeadline(text: "!", style: AnyShapeStyle(Palette.critical))
+        case .stale:
+            return QuotaHeadline(text: "○\(staleAge ?? "")", style: AnyShapeStyle(.secondary))
+        case .ok:
+            if let pct = worstPct {
+                return QuotaHeadline(
+                    text: "\(Int(pct.rounded()))", style: AnyShapeStyle(Level(pct).color),
+                    transition: .numericText(value: pct)
+                )
+            }
+        case .unavailable:
+            break
+        }
+        return QuotaHeadline(text: "–", style: AnyShapeStyle(.tertiary))
+    }
 
     var worstPct: Double? {
         guard status == .ok else { return nil }
         return windows.filter { $0.creditBalance != true }.compactMap(\.usedPct).max()
     }
+}
+
+struct QuotaHeadline {
+    let text: String
+    let style: AnyShapeStyle
+    var transition: ContentTransition = .identity
 }
 
 /// Mirrors THRESHOLDS in src/alerts.ts so colors and notifications agree.

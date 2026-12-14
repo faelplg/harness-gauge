@@ -11,7 +11,7 @@ export interface QuotaWindow {
   detail?: string;
 }
 
-export type ReportStatus = "ok" | "unavailable" | "error";
+export type ReportStatus = "ok" | "stale" | "unavailable" | "error";
 
 export interface HarnessReport {
   harness: HarnessId;
@@ -24,6 +24,8 @@ export interface HarnessReport {
   message?: string;
   /** When the underlying data was produced, if older than the fetch itself. */
   dataAsOf?: Date;
+  /** Compact age of a stale reading, such as "6h" or "2d". */
+  staleAge?: string;
 }
 
 export interface CollectOptions {

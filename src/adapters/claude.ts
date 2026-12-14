@@ -18,6 +18,9 @@ const rank = (kind: string) => {
 };
 
 export function parseClaude(snapshot: RateLimitSnapshot, now: Date) {
+  if (snapshot.rateLimits.some((limit) => !Number.isFinite(limit?.percentUsed))) {
+    throw new UnavailableError("Claude Code recorded an invalid usage percentage. Use Claude Code to refresh it.");
+  }
   const windows: QuotaWindow[] = [...snapshot.rateLimits]
     .sort((a, b) => rank(a.kind) - rank(b.kind))
     .map((limit) => {

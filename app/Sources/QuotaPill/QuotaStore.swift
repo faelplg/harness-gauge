@@ -11,6 +11,12 @@ final class QuotaStore {
 
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var wakeObserver: NSObjectProtocol?
+    @ObservationIgnored private let collect: (String?, Bool) async throws -> [HarnessReport]
+    @ObservationIgnored private var fullRefreshRevision = 0
+
+    init(collect: @escaping (String?, Bool) async throws -> [HarnessReport] = Collector.collect) {
+        self.collect = collect
+    }
 
     func start(interval: TimeInterval = 120) {
         refresh()
@@ -28,34 +34,50 @@ final class QuotaStore {
         isLoading || refreshing.contains(harness)
     }
 
-    func refresh(force: Bool = false) {
-        guard !isLoading else { return }
+    @discardableResult
+    func refresh(force: Bool = false) -> Task<Void, Never>? {
+        guard !isLoading else { return nil }
         isLoading = true
-        Task {
+        fullRefreshRevision += 1
+        return Task {
             defer { isLoading = false }
             do {
-                reports = try await Collector.collect(force: force)
+                reports = try await collect(nil, force)
                 lastUpdated = .now
                 failure = nil
             } catch {
+                reports = []
+                lastUpdated = nil
                 failure = error.localizedDescription
             }
         }
     }
 
-    func refresh(harness: String) {
-        guard !isRefreshing(harness) else { return }
+    @discardableResult
+    func refresh(harness: String) -> Task<Void, Never>? {
+        guard !isRefreshing(harness) else { return nil }
         refreshing.insert(harness)
-        Task {
+        // A newer full refresh supersedes results for a single source.
+        let revision = fullRefreshRevision
+        return Task {
             defer { refreshing.remove(harness) }
             do {
-                for report in try await Collector.collect(only: harness, force: true) {
+                let collected = try await collect(harness, true)
+                guard revision == fullRefreshRevision else { return }
+                for report in collected {
                     if let index = reports.firstIndex(where: { $0.harness == report.harness }) {
                         reports[index] = report
                     }
                 }
             } catch {
-                failure = error.localizedDescription
+                guard revision == fullRefreshRevision,
+                      let index = reports.firstIndex(where: { $0.harness == harness }) else { return }
+                let previous = reports[index]
+                reports[index] = HarnessReport(
+                    harness: previous.harness, name: previous.name, short: previous.short,
+                    status: .error, plan: nil, windows: [], message: error.localizedDescription,
+                    dataAsOf: nil, staleAge: nil
+                )
             }
         }
     }
