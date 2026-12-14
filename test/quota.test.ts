@@ -960,8 +960,42 @@ describe("alerts", () => {
       windows: [{ id: "seven_day", label: "Week", usedPct: 96, resetsAt: new Date("2026-10-16T14:00:00Z") }],
     };
     const first = evaluateAlerts([stale], {}, at);
-    expect(first.alerts).toEqual([{ title: "■ Claude Code", body: "Claude Code at 96% · resets in 6d 10h" }]);
+    expect(first.alerts).toEqual([{ title: "■ Claude Code", body: "Claude Code at 96% · old data · resets in 6d 10h" }]);
     expect(evaluateAlerts([stale], first.next, at).alerts).toEqual([]);
+  });
+
+  test("a stale alert says how old the reading is", () => {
+    const stale = (over: Partial<HarnessReport>): HarnessReport => ({
+      ...report(96), status: "stale",
+      windows: [{ id: "seven_day", label: "Week", usedPct: 96, resetsAt: new Date("2026-10-16T13:20:00Z") }],
+      ...over,
+    });
+    const body = (r: HarnessReport) => evaluateAlerts([r], {}, at).alerts.map((a) => a.body);
+    expect(body(stale({ dataAsOf: new Date("2026-10-07T03:20:00Z"), staleAge: "3d" })))
+      .toEqual(["Claude Code at 96% · recorded 3d ago · resets in 6d 10h"]);
+    expect(body(stale({ staleAge: "5h" }))).toEqual(["Claude Code at 96% · recorded 5h ago · resets in 6d 10h"]);
+    expect(body(stale({ dataAsOf: new Date("2026-10-07T03:20:00Z"), windows: [{ id: "seven_day", label: "Week", usedPct: 96 }] })))
+      .toEqual(["Claude Code at 96% · recorded 3d ago"]);
+  });
+
+  test("a stale 96% reading whose window already reset sends no alert", () => {
+    const captured = new Date(at.getTime() - 3 * 24 * HOUR_MS);
+    const resetPast = new Date(at.getTime() - 24 * HOUR_MS);
+    const claudeReport: HarnessReport = {
+      ...parseClaude({ capturedAt: captured.toISOString(), rateLimits: [
+        { kind: "seven_day", percentUsed: 96, resetsAt: resetPast.toISOString() },
+      ] } as Parameters<typeof parseClaude>[0], at),
+      harness: "claude", name: "Claude Code", short: "CC", status: "stale", staleAge: "3d",
+    };
+    const codexReport: HarnessReport = {
+      ...parseCodex({ timestamp: captured, rateLimits: {
+        primary: { used_percent: 96, window_minutes: 300, resets_at: resetPast.getTime() / 1000 },
+      } } as Parameters<typeof parseCodex>[0], at),
+      harness: "codex", name: "Codex", short: "CX", status: "stale", staleAge: "3d",
+    };
+    expect(claudeReport.windows[0]).toMatchObject({ usedPct: 0, resetsAt: undefined });
+    expect(codexReport.windows[0]).toMatchObject({ usedPct: 0, resetsAt: undefined });
+    expect(evaluateAlerts([claudeReport, codexReport], {}, at).alerts).toEqual([]);
   });
 
   test("reset jitter across a bucket boundary does not re-alert", () => {

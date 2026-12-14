@@ -1,6 +1,6 @@
 import { cachePath, readJson, writeJson } from "./cache.ts";
 import { exec } from "./exec.ts";
-import { formatDuration, formatPct, GLYPHS, stateForPct, THRESHOLDS } from "./state.ts";
+import { formatAge, formatDuration, formatPct, GLYPHS, stateForPct, THRESHOLDS } from "./state.ts";
 import type { HarnessReport } from "./types.ts";
 
 export { THRESHOLDS };
@@ -84,7 +84,10 @@ function evaluate(reports: HarnessReport[], previous: AlertState, now: Date) {
       const crossed = THRESHOLDS.filter((t) => usedPct >= t).at(-1) ?? 0;
       next[key] = Math.max(notified, crossed);
       if (crossed > notified) {
-        alerts.push(formatAlert(report.name, usedPct, window.resetsAt, now));
+        const recorded = report.status !== "stale" ? undefined
+          : report.dataAsOf ? `recorded ${formatAge(now.getTime() - report.dataAsOf.getTime())} ago`
+          : report.staleAge ? `recorded ${report.staleAge} ago` : "old data";
+        alerts.push(formatAlert(report.name, usedPct, window.resetsAt, now, recorded));
         pending.push({ key, notified });
       }
     }
@@ -123,15 +126,23 @@ export async function deliverAlerts(
 }
 
 /**
- * Title "▲ Claude Code", body "Claude Code at 82% · resets in 2h 10m". The
- * reset part appears only when the source reports a future reset.
+ * Title "▲ Claude Code", body "Claude Code at 82% · resets in 2h 10m". A
+ * stale reading says how old it is ("Claude Code at 96% · recorded 3d ago ·
+ * resets in 6d 10h"). The reset part appears only when the source reports a
+ * future reset.
  */
-export function formatAlert(name: string, usedPct: number, resetsAt: Date | undefined, now: Date): Alert {
+export function formatAlert(
+  name: string, usedPct: number, resetsAt: Date | undefined, now: Date, recorded?: string,
+): Alert {
   const untilReset = resetsAt ? resetsAt.getTime() - now.getTime() : NaN;
-  const reset = untilReset > 0 ? ` · resets in ${formatDuration(untilReset)}` : "";
+  const parts = [
+    `${name} at ${formatPct(usedPct)}`,
+    recorded,
+    untilReset > 0 ? `resets in ${formatDuration(untilReset)}` : undefined,
+  ];
   return {
     title: `${GLYPHS[stateForPct(usedPct)]} ${name}`,
-    body: `${name} at ${formatPct(usedPct)}${reset}`,
+    body: parts.filter((p) => p !== undefined).join(" · "),
   };
 }
 
