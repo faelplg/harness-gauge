@@ -1,8 +1,11 @@
+import { mkdir } from "node:fs/promises";
+import { dirname } from "node:path";
 import { cachePath, readJson, writeJson } from "./cache.ts";
 import { exec } from "./exec.ts";
+import { formatAge, formatDuration, formatPct, GLYPHS, stateForPct, THRESHOLDS } from "./state.ts";
 import type { HarnessReport } from "./types.ts";
 
-export const THRESHOLDS = [80, 95] as const;
+export { THRESHOLDS };
 
 /** Highest threshold already notified, per harness window and reset cycle. */
 export type AlertState = Record<string, number>;
@@ -12,45 +15,137 @@ export interface Alert {
   body: string;
 }
 
+/** Reset times this close together are the same window; APIs jitter them between calls. */
+const JITTER_MS = 2 * 60_000;
+/** Keys written before reset times were stored held the time rounded to 10 minutes. */
+const LEGACY_BUCKET_MS = 600_000;
+
+/** "harness:window:t<reset ms>", or "harness:window:none" when the source has no reset time. */
 function cycleKey(harness: string, windowId: string, resetsAt?: Date): string {
-  // Some APIs jitter the reset timestamp by milliseconds between calls.
-  const bucket = resetsAt ? Math.round(resetsAt.getTime() / 600_000) : "none";
-  return `${harness}:${windowId}:${bucket}`;
+  return `${harness}:${windowId}:${resetsAt ? `t${resetsAt.getTime()}` : "none"}`;
 }
 
-export function evaluateAlerts(reports: HarnessReport[], previous: AlertState) {
+/**
+ * Splits a key into its window ("harness:window"; window ids may contain
+ * colons) and its reset time with the tolerance to match it by. Legacy keys
+ * end in a 10-minute bucket number, accurate to half a bucket.
+ */
+function parseKey(key: string) {
+  const at = key.lastIndexOf(":");
+  const raw = key.slice(at + 1);
+  const window = key.slice(0, at);
+  if (raw === "none") return { window, resetMs: null, tolerance: 0 };
+  if (raw.startsWith("t")) return { window, resetMs: Number(raw.slice(1)), tolerance: JITTER_MS };
+  return { window, resetMs: Number(raw) * LEGACY_BUCKET_MS, tolerance: LEGACY_BUCKET_MS / 2 + JITTER_MS };
+}
+
+/** A crossing waiting for its notification, so a failed send can be undone. */
+interface Pending {
+  key: string;
+  notified: number;
+}
+
+function evaluate(reports: HarnessReport[], previous: AlertState, now: Date) {
   const next: AlertState = {};
   const alerts: Alert[] = [];
+  const pending: Pending[] = [];
   // A partial refresh must not forget what was notified for the other sources.
   const present = new Set(reports.map((r) => `${r.harness}:`));
   for (const [key, value] of Object.entries(previous)) {
     if (![...present].some((prefix) => key.startsWith(prefix))) next[key] = value;
   }
   for (const report of reports) {
+    const own = Object.entries(previous).filter(([key]) => key.startsWith(`${report.harness}:`));
     if (report.status !== "ok" && report.status !== "stale") {
       // Keep state for sources that are temporarily unreachable.
-      for (const [key, value] of Object.entries(previous)) {
-        if (key.startsWith(`${report.harness}:`)) next[key] = value;
-      }
+      for (const [key, value] of own) next[key] = value;
       continue;
     }
+    const consumed = new Set<string>();
+    const seen = new Set<string>();
     // A stale reading is still a lower bound on usage within an unreset window.
     for (const window of report.windows) {
       if (window.creditBalance || window.usedPct === null) continue;
       const usedPct = window.usedPct;
       const key = cycleKey(report.harness, window.id, window.resetsAt);
-      const notified = previous[key] ?? 0;
+      const { window: id, resetMs } = parseKey(key);
+      seen.add(id);
+      // The same window, allowing for reset-time jitter; a window that resets
+      // even ten minutes later is a new one and alerts again.
+      let notified = 0;
+      for (const [oldKey, value] of own) {
+        const old = parseKey(oldKey);
+        const same = old.window === id && (old.resetMs === null || resetMs === null
+          ? old.resetMs === resetMs
+          : Math.abs(old.resetMs - resetMs) <= old.tolerance);
+        if (same) {
+          notified = Math.max(notified, value);
+          consumed.add(oldKey);
+        }
+      }
       const crossed = THRESHOLDS.filter((t) => usedPct >= t).at(-1) ?? 0;
       next[key] = Math.max(notified, crossed);
       if (crossed > notified) {
-        alerts.push({
-          title: `${report.name}: ${Math.round(usedPct)}% used`,
-          body: `${window.label} crossed ${crossed}%.`,
-        });
+        const recorded = report.status !== "stale" ? undefined
+          : report.dataAsOf ? `recorded ${formatAge(now.getTime() - report.dataAsOf.getTime())} ago`
+          : report.staleAge ? `recorded ${report.staleAge} ago` : "old data";
+        alerts.push(formatAlert(report.name, usedPct, window.resetsAt, now, recorded));
+        pending.push({ key, notified });
       }
     }
+    // A window missing from an otherwise good report keeps its history until it resets.
+    for (const [key, value] of own) {
+      const old = parseKey(key);
+      if (consumed.has(key) || seen.has(old.window)) continue;
+      if (old.resetMs === null || old.resetMs + old.tolerance > now.getTime()) next[key] = value;
+    }
   }
+  return { alerts, next, pending };
+}
+
+export function evaluateAlerts(reports: HarnessReport[], previous: AlertState, now = new Date()) {
+  const { alerts, next } = evaluate(reports, previous, now);
   return { alerts, next };
+}
+
+/**
+ * Sends the due notifications and returns the state to save. A threshold
+ * counts as notified only when its notification was delivered, so a failed
+ * send is retried on the next full refresh.
+ */
+export async function deliverAlerts(
+  reports: HarnessReport[], previous: AlertState, now = new Date(),
+  send: (alert: Alert) => Promise<boolean> = notify,
+): Promise<AlertState> {
+  const { alerts, next, pending } = evaluate(reports, previous, now);
+  const sent = await Promise.all(alerts.map((alert) => send(alert).catch(() => false)));
+  pending.forEach(({ key, notified }, i) => {
+    if (sent[i]) return;
+    if (notified > 0) next[key] = notified;
+    else delete next[key];
+  });
+  return next;
+}
+
+/**
+ * Title "▲ Claude Code", body "Claude Code at 82% · resets in 2h 10m". A
+ * stale reading says how old it is ("Claude Code at 96% · recorded 3d ago ·
+ * resets in 6d 10h"). The reset part appears only when the source reports a
+ * future reset.
+ */
+export function formatAlert(
+  name: string, usedPct: number, resetsAt: Date | undefined, now: Date, recorded?: string,
+): Alert {
+  const untilReset = resetsAt ? resetsAt.getTime() - now.getTime() : NaN;
+  const parts = [
+    `${name} at ${formatPct(usedPct)}`,
+    recorded,
+    untilReset > 0 ? `resets in ${formatDuration(untilReset)}` : undefined,
+  ];
+  return {
+    title: `${GLYPHS[stateForPct(usedPct)]} ${name}`,
+    body: parts.filter((p) => p !== undefined).join(" · "),
+  };
 }
 
 export function stateFile(): string {
@@ -65,9 +160,38 @@ export async function saveState(state: AlertState, path = stateFile()): Promise<
   await writeJson(path, state);
 }
 
-export async function notify(alert: Alert): Promise<void> {
+/**
+ * Holds SQLite's writer lock through the alert pass. Contenders skip without
+ * waiting, and the operating system releases the lock if its owner exits.
+ */
+export async function withAlertLock<T>(
+  fn: () => Promise<T>, path = cachePath("alerts.lock.sqlite"),
+): Promise<T | undefined> {
+  await mkdir(dirname(path), { recursive: true });
+  const { Database, SQLiteError } = await import("bun:sqlite");
+  using db = new Database(path);
+  db.run("PRAGMA busy_timeout = 0");
+
+  try {
+    db.run("BEGIN IMMEDIATE");
+  } catch (error) {
+    if (error instanceof SQLiteError && error.code === "SQLITE_BUSY") return undefined;
+    throw error;
+  }
+
+  try {
+    const result = await fn();
+    db.run("COMMIT");
+    return result;
+  } finally {
+    if (db.inTransaction) db.run("ROLLBACK");
+  }
+}
+
+/** Shows a macOS notification; resolves to whether osascript succeeded. */
+export async function notify(alert: Alert): Promise<boolean> {
   // Pass text as argv so quotes in messages never reach AppleScript source.
-  await exec([
+  const { code } = await exec([
     "osascript",
     "-e", "on run argv",
     "-e", "display notification (item 2 of argv) with title (item 1 of argv)",
@@ -75,4 +199,5 @@ export async function notify(alert: Alert): Promise<void> {
     alert.title,
     alert.body,
   ]);
+  return code === 0;
 }

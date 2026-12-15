@@ -133,3 +133,12 @@ struct CollectorRunTests {
         #expect(!isAlive(pid))
     }
 }
+
+struct CollectorArgumentTests {
+    @Test func onlyTheFullRefreshEvaluatesAlerts() {
+        #expect(Collector.arguments(cli: "cli.ts", only: nil, force: false) == ["cli.ts"])
+        #expect(Collector.arguments(cli: "cli.ts", only: nil, force: true) == ["cli.ts", "--force"])
+        #expect(Collector.arguments(cli: "cli.ts", only: "claude", force: true)
+            == ["cli.ts", "--only", "claude", "--no-alerts", "--force"])
+    }
+}

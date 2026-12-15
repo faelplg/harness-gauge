@@ -1,16 +1,14 @@
 # Quota Pill
 
-A floating macOS pill that shows how much of your GitHub Copilot, Codex, Claude Code, Antigravity, and Cursor quotas you have used.
+A floating macOS pill that shows how much of your Claude Code and Codex quotas you have used.
 
-<img src="docs/images/quota-pill-expanded.png" width="328" alt="Expanded Quota Pill on macOS with example usage, reset times, the Copilot extra budget, and the Antigravity AI credit activity link.">
+The pill has one row per harness, `CC` for Claude Code and `CX` for Codex. Each row shows a state glyph, the fullest window in whole %, and the age of the data, such as `CC ✓ 62% · 3m ago` (`just now` under a minute). `✓` is OK, `▲` is a warning from 80%, `■` is critical from 95%, and `○` is stale or unknown: `○ stale · 3d ago` for a reading older than an hour (checked again as the pill sits on screen), `○ age unknown` for a reading without a timestamp, `○ –` when the source is unavailable, and `○ !` when an error occurred. The glyph on the left is the worst state across the rows. Text sits on an opaque dark backing inside the glass rim, so it stays legible over any wallpaper and with Reduce Transparency. When a threshold is crossed, macOS shows one notification per threshold in each reset cycle, titled with the state glyph and harness (`▲ Claude Code`), with a body such as `Claude Code at 82% · resets in 2h 10m`.
 
-Each number in the top row is the fullest window for that harness, in %. `–` means the source is currently unavailable, and `!` means an error occurred. Numbers are blue, turn orange at 80%, and red at 95%. When a threshold is crossed, macOS shows one notification per threshold in each reset cycle.
+Claude Code and Codex readings become stale at one hour. Their row shows `○ stale` and the age (for example, `○ stale · 2d ago`) instead of a percentage, and the expanded panel keeps the recorded percentages and the time they were measured. Stale readings still trigger alerts because usage can only rise until the window resets.
 
-Claude Code and Codex readings become stale at one hour. The top row shows their age (for example, `○2d`), and the expanded panel keeps the recorded percentages and the time they were measured. Stale readings still trigger alerts because usage can only rise until the window resets.
+The pill stays visible over full-screen apps. Hover over it to see usage details. Click a section to open that service's usage page. You can drag the pill, and its position is saved. The ↻ in the footer refreshes all sources, while the ↻ shown when hovering over a section refreshes only that harness. For Codex and Claude Code, this rereads local usage data. New measurements appear after the respective tool records them. Right-click offers "Refresh now" and "Quit".
 
-The pill stays visible over full-screen apps. Hover over it to see usage details. Click a section to open that service's usage page, or click the Antigravity heading to open its app. You can drag the pill, and its position is saved. The ↻ in the footer refreshes all sources, while the ↻ shown when hovering over a section refreshes only that harness. For Codex and Claude Code, this rereads local usage data. New measurements appear after the respective tool records them. Right-click offers "Refresh now" and "Quit".
-
-You only need the harnesses you actually use. The others show `–`.
+You only need the harnesses you actually use. A harness without recorded usage shows `○ –`.
 
 ## Requirements
 
@@ -71,28 +69,20 @@ The plugin is a [mod](https://code.claude.com/docs/en/plugins/mods/overview) wit
 
 ## Sources
 
-Claude Code mods and GitHub's billing reports are documented interfaces. The other usage sources rely on local formats or private APIs that may change. Each adapter fails independently and shows what happened in the pill.
+Claude Code mods are a documented interface. Codex usage comes from a local format that may change. Each adapter fails independently and shows what happened in the pill.
 
 | Harness | Source | Setup |
 | --- | --- | --- |
-| Copilot | `gh api /copilot_internal/user` for plan limits, plus [GitHub billing reports](https://docs.github.com/en/rest/billing/usage) for extra spend | Install the [GitHub CLI](https://cli.github.com) and run `gh auth login`. The pill shows AI Credits on usage-based plans and premium requests on legacy plans. If `gh` requests the `user` scope for billing, run `gh auth refresh -h github.com -s user`. |
 | Codex | Latest `rate_limits` event in `~/.codex/sessions` (or `$CODEX_HOME`) | None. Updates only when you use Codex. Readings are stale after 1 hour. Windows whose reset has passed are shown as zero. |
 | Claude Code | Plan windows recorded by the [Claude Code plugin](#claude-code-plugin) | Install the plugin. Updates only when you use Claude Code, on a Pro or Max plan. Readings are stale after 1 hour. Windows whose reset has passed are shown as zero. |
-| Antigravity | `GetUserStatus` in the app's local language server | None. Works only while Antigravity is open. |
-| Cursor | `POST https://cursor.com/api/dashboard/get-current-period-usage` and `GET https://cursor.com/api/usage-summary` with the IDE session cookie, plus `GetUserPrepaidBilling` and `GetCreditGrantsBalance` via `POST https://api2.cursor.sh/aiserver.v1.DashboardService/<method>` with a bearer token | Sign in to the Cursor IDE (reads `state.vscdb`), or fall back to `cursor-agent` / `agent` login credentials. Shows included usage for the current period (weekly on plans like Premium) plus on-demand budget and purchased prepaid and active grant balances. |
 
-Copilot shows an "Extra" window when the quota response includes an extra budget. The window uses dollars when GitHub's billing report provides the account's paid usage for the current month. Otherwise it uses the credits or requests reported by the quota source. The user-level billing reports cover usage billed to your personal account. See [GitHub's AI usage page](https://github.com/settings/billing/ai_usage) for the billing breakdown on individual usage-based plans.
-
-Cursor shows "Extra" budget remaining, falling back to current-period spend limits with individual budgets preferred over pooled values. Unlimited on-demand usage shows dollars spent and "no limit", without a percentage. "Credits" shows available/funded dollars from purchased prepaid credit plus any active granted credit. This assumes prepaid and granted credit do not overlap; unverified on an account holding both. Exhausted purchases remain visible with zero available. Capped Extra budgets count toward the headline percentage and alerts. Credits use neutral colors and do not affect the headline or alerts. Each credit request fails independently and only drops its own contribution.
-
-Antigravity shows the three model variants closest to their quota limits. Expand **more models** to see the rest. Each variant keeps its own quota reading and reset time. Open [AI credit activity](https://one.google.com/ai/activity) to check your Google One balance and credit history by product. To check whether Antigravity can use AI credits for overages, open **Settings → Models** in Antigravity.
+The Copilot, Antigravity and Cursor adapters stay in `src/adapters/` but are not collected or shown in this version. They are planned to return in v1.1.
 
 ## Privacy
 
 Quota Pill has no server or telemetry. Its sources use the following local data and connections.
 
-- GitHub requests go through `gh`, which handles its own login. Antigravity requests go to its language server on `127.0.0.1`. Codex and Claude Code usage is read from local files.
-- The Cursor adapter reads the existing access token from the IDE's local state database or, as a fallback, from the CLI's saved login in the macOS Keychain or a local auth file. It copies the database and any available journal files to a temporary directory to avoid SQLite locks while Cursor is open. It removes that directory when the read finishes. The adapter sends a session cookie derived from the token only to Cursor's two usage endpoints on `cursor.com`, and the bearer token only to `GetUserPrepaidBilling` and `GetCreditGrantsBalance` on `api2.cursor.sh`. Credentials are sent only to these Cursor hosts; redirects are not followed. `QUOTA_PILL_DEBUG=1` writes supplemental Cursor request status and row outcomes to stderr without response values or credentials, and makes no extra requests.
+- Codex and Claude Code usage is read from local files. The collector makes no network requests and reads no credentials.
 - Alert state and other caches are kept in `~/Library/Caches/quota-pill/` (or `$XDG_CACHE_HOME/quota-pill/`). The Claude Code snapshot always stays in `~/Library/Caches/quota-pill/`, because Claude Code and the pill's LaunchAgent do not share environment variables.
 
 ## Troubleshooting
@@ -106,6 +96,7 @@ Quota Pill has no server or telemetry. Its sources use the following local data 
 
 ```sh
 bun start           # JSON report without alerts (accepts --only <harness>)
+bun run captures /tmp/qp-captures   # renders the pill in each state from fixtures to PNG, with contrast numbers
 bun run pill        # builds and runs the pill once in the foreground
 bun test
 bun run typecheck

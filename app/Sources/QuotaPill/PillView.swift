@@ -2,15 +2,14 @@ import AppKit
 import SwiftUI
 
 private let links: [String: URL] = [
-    "copilot": URL(string: "https://github.com/settings/copilot")!,
     "codex": URL(string: "https://chatgpt.com/codex/settings/usage")!,
     "claude": URL(string: "https://claude.ai/settings/usage")!,
-    "cursor": URL(string: "https://cursor.com/dashboard?tab=usage")!,
 ]
 
-private let cardRadius: CGFloat = 14
+let cardRadius: CGFloat = 14
+/// The backing sits this far inside the glass, so the Liquid Glass rim stays visible.
+private let backingInset: CGFloat = 2
 private let detailsWidth: CGFloat = 300
-private let aiCreditActivity = URL(string: "https://one.google.com/ai/activity")!
 
 struct PillView: View {
     let store: QuotaStore
@@ -61,6 +60,51 @@ private extension View {
     }
 }
 
+/// The opaque backing all pill text sits on, so contrast does not depend on
+/// the wallpaper behind the glass, which stays visible as a rim.
+struct Backing: View {
+    var body: some View {
+        RoundedRectangle(cornerRadius: cardRadius - backingInset, style: .continuous)
+            .fill(Palette.backing.color.opacity(Palette.backingOpacity))
+            .padding(backingInset)
+    }
+}
+
+/// The collapsed pill: the worst-state glyph, then one row per harness, such
+/// as `CC ✓ 62% · 3m ago`. Shared by the live panel and the captures.
+struct PillSummary: View {
+    let rows: [GaugeRow]
+
+    var body: some View {
+        let summary = Gauge.summary(rows)
+        HStack(spacing: 8) {
+            Text(summary.glyph)
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(summary.tint.color)
+                .accessibilityLabel("Overall: \(summary.label)")
+            Grid(alignment: .leading, horizontalSpacing: 5, verticalSpacing: 1) {
+                ForEach(rows) { row in
+                    GridRow {
+                        Text(row.short)
+                            .foregroundStyle(Palette.muted.color)
+                        Text(row.state.glyph)
+                            .foregroundStyle(row.state.tint.color)
+                            .gridColumnAlignment(.center)
+                        Text(row.text)
+                            .foregroundStyle(row.state.textColor.color)
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(row.accessibilityLabel)
+                }
+            }
+        }
+        .font(.system(size: 12, weight: .semibold))
+        .monospacedDigit()
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+    }
+}
+
 /// Blurs the desktop behind the panel. SwiftUI materials follow the window's
 /// active state, and this panel is never active, so they would render flat.
 private struct BlurBackground: NSViewRepresentable {
@@ -93,13 +137,23 @@ private struct BlurBackground: NSViewRepresentable {
 
 private extension PillView {
 
+    private var reports: [HarnessReport] {
+        store.reports.filter { Gauge.isSupported($0.harness) }
+    }
+
     private var card: some View {
-        VStack(alignment: state.alignTrailing ? .trailing : .leading, spacing: 0) {
-            if state.expanded && state.expandsUp { details }
-            summary
-            if state.expanded && !state.expandsUp { details }
+        // One clock for the collapsed rows and the expanded panel, so both turn
+        // stale together. Ages are shown in minutes, so a coarse tick is enough.
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            VStack(alignment: state.alignTrailing ? .trailing : .leading, spacing: 0) {
+                if state.expanded && state.expandsUp { details(now: context.date) }
+                summary(now: context.date)
+                if state.expanded && !state.expandsUp { details(now: context.date) }
+            }
         }
+        .background(Backing())
         .cardBackground()
+        .environment(\.colorScheme, .dark)
         .contentShape(.rect(cornerRadius: cardRadius))
         .onHover(perform: onHover)
         .animation(reduceMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.22), value: state.expanded)
@@ -110,41 +164,19 @@ private extension PillView {
         }
     }
 
-    private var summary: some View {
-        HStack(spacing: 12) {
-            if store.reports.isEmpty {
-                Text("AI")
-                    .foregroundStyle(.secondary)
-                Text(store.failure == nil ? "···" : "!")
-                    .foregroundStyle(store.failure == nil ? Color.secondary : Palette.critical)
-            } else {
-                ForEach(store.reports) { report in
-                    HStack(spacing: 4) {
-                        Text(report.short)
-                            .foregroundStyle(.secondary)
-                        indicator(for: report)
-                    }
-                }
-            }
-        }
-        .font(.system(size: 12, weight: .semibold))
-        .monospacedDigit()
-        .padding(.horizontal, 12)
-        .frame(height: 28)
+    private func summary(now: Date) -> some View {
+        PillSummary(rows: Gauge.rows(
+            reports: store.reports, now: now,
+            isLoading: store.isLoading, failure: store.failure
+        ))
     }
 
-    private func indicator(for report: HarnessReport) -> some View {
-        let headline = report.headline
-        return Text(headline.text)
-            .foregroundStyle(headline.style)
-            .contentTransition(headline.transition)
-    }
-
-    private var details: some View {
+    private func details(now: Date) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            ForEach(store.reports) { report in
+            ForEach(reports) { report in
                 SectionView(
                     report: report,
+                    now: now,
                     isRefreshing: store.isRefreshing(report.harness),
                     onRefresh: { store.refresh(harness: report.harness) }
                 )
@@ -162,12 +194,12 @@ private extension PillView {
             VStack(alignment: .leading, spacing: 4) {
                 if let failure = store.failure {
                     Text(failure)
-                        .foregroundStyle(Palette.critical)
+                        .foregroundStyle(Palette.red.color)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let updated = store.lastUpdated {
                     Text("Updated at \(Format.clock(updated))")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.muted.color)
                 }
             }
             Spacer(minLength: 0)
@@ -181,40 +213,25 @@ private extension PillView {
 
 private struct SectionView: View {
     let report: HarnessReport
+    let now: Date
     let isRefreshing: Bool
     let onRefresh: () -> Void
 
     @State private var isHovered = false
 
-    private var isAntigravity: Bool { report.harness == "antigravity" }
-
     var body: some View {
-        if isAntigravity {
-            section
-        } else {
-            section
-                .contentShape(.rect)
-                .onTapGesture(perform: open)
-        }
-    }
-
-    private var section: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                if isAntigravity {
-                    Button(action: open) { title }
-                        .buttonStyle(.plain)
-                        .help("Open Antigravity")
-                } else {
-                    title
-                }
+                Text(report.name)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Palette.text.color)
                 if let plan = report.plan {
                     Text(plan)
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.muted.color)
                 }
                 Spacer(minLength: 0)
-                // Revealed on hover so four idle buttons don't clutter the panel.
+                // Revealed on hover so idle buttons don't clutter the panel.
                 RefreshButton(label: "Refresh \(report.name)", isActive: isRefreshing, action: onRefresh)
                     .opacity(isHovered || isRefreshing ? 1 : 0)
                     .animation(.easeOut(duration: 0.15), value: isHovered)
@@ -223,10 +240,8 @@ private struct SectionView: View {
             if report.status == .ok || report.status == .stale {
                 if report.windows.isEmpty {
                     note("No active limits.")
-                } else if isAntigravity {
-                    AntigravityWindows(windows: report.windows)
                 } else {
-                    ForEach(report.windows) { WindowRow(window: $0, isStale: report.status == .stale) }
+                    ForEach(report.windows) { WindowRow(window: $0, isStale: Gauge.isStale(report, now: now)) }
                 }
                 if let caveat {
                     note(caveat)
@@ -234,29 +249,18 @@ private struct SectionView: View {
             } else {
                 Text(report.message ?? "Unavailable.")
                     .font(.system(size: 11))
-                    .foregroundStyle(report.status == .error ? Palette.critical : .secondary)
+                    .foregroundStyle(report.status == .error ? Palette.red.color : Palette.muted.color)
                     .fixedSize(horizontal: false, vertical: true)
             }
-
-            if isAntigravity {
-                Link("AI credit activity", destination: aiCreditActivity)
-                    .font(.system(size: 11))
-                    .foregroundStyle(Palette.accent)
-            }
         }
+        .contentShape(.rect)
+        .onTapGesture(perform: open)
         .onHover { isHovered = $0 }
     }
 
-    private var title: some View {
-        Text(report.name)
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(Palette.accent)
-    }
-
     private var caveat: String? {
-        let freshness = report.staleAge.map { "Stale (\($0) old)" } ?? "Stale"
         let parts = [
-            report.status == .stale ? freshness : nil,
+            Gauge.freshnessNote(report, now: now),
             report.dataAsOf.map { "Data from \(Format.clock($0))" },
             report.message,
         ].compactMap { $0 }
@@ -266,60 +270,13 @@ private struct SectionView: View {
     private func note(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 11))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Palette.muted.color)
             .fixedSize(horizontal: false, vertical: true)
     }
 
     private func open() {
         if let url = links[report.harness] {
             NSWorkspace.shared.open(url)
-        } else if report.harness == "antigravity",
-                  let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.antigravity") {
-            NSWorkspace.shared.openApplication(at: app, configuration: .init())
-        }
-    }
-}
-
-private struct AntigravityWindows: View {
-    let windows: [QuotaWindow]
-    @State private var showsOtherModels = false
-
-    var body: some View {
-        let remaining = windows.dropFirst(3)
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(windows.prefix(3)) { WindowRow(window: $0) }
-            if !remaining.isEmpty {
-                Button {
-                    showsOtherModels.toggle()
-                } label: {
-                    Label(
-                        showsOtherModels ? "Hide other models" : "\(remaining.count) more models",
-                        systemImage: showsOtherModels ? "chevron.down" : "chevron.right"
-                    )
-                    .padding(.vertical, 4)
-                }
-                .buttonStyle(.plain)
-                .font(.system(size: 11))
-                .foregroundStyle(Palette.accent)
-                .accessibilityValue(showsOtherModels ? "Expanded" : "Collapsed")
-
-                if showsOtherModels {
-                    if remaining.count > 3 {
-                        ScrollView {
-                            rows(remaining)
-                        }
-                        .frame(height: 144)
-                    } else {
-                        rows(remaining)
-                    }
-                }
-            }
-        }
-    }
-
-    private func rows(_ windows: ArraySlice<QuotaWindow>) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(windows) { WindowRow(window: $0) }
         }
     }
 }
@@ -338,7 +295,7 @@ private struct RefreshButton: View {
                 .contentShape(.rect.inset(by: -4))
         }
         .buttonStyle(PressableStyle())
-        .foregroundStyle(.secondary)
+        .foregroundStyle(Palette.muted.color)
         .help(label)
         .accessibilityLabel(label)
     }
@@ -357,22 +314,30 @@ private struct WindowRow: View {
     var isStale = false
 
     var body: some View {
-        let color: Color? = isStale ? .secondary : window.level?.color
+        // A stale reading keeps its recorded % in the details, dimmed and
+        // without a state glyph, next to the "Stale (3d old)" caveat.
+        let state: GaugeState? = isStale ? .stale : window.state
+        let textColor = isStale ? Palette.dimmed : Palette.text
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline) {
                 Text(window.label)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(textColor.color)
                 Spacer(minLength: 8)
-                if let pct = window.usedPct, let color {
-                    Text("\(Int(pct.rounded()))%")
+                if let pct = window.usedPct, let state {
+                    if !isStale {
+                        Text(state.glyph)
+                            .foregroundStyle(state.tint.color)
+                            .accessibilityLabel(state.label)
+                    }
+                    Text(Format.pct(pct))
                         .monospacedDigit()
-                        .foregroundStyle(color)
+                        .foregroundStyle(textColor.color)
                 }
             }
             .font(.system(size: 12))
 
-            if let pct = window.usedPct, let color {
-                ProgressBar(fraction: pct / 100, color: color)
+            if let pct = window.usedPct, let state {
+                ProgressBar(fraction: pct / 100, color: state.tint.color)
             }
 
             if window.resetsAt != nil || window.detail != nil {
@@ -388,7 +353,7 @@ private struct WindowRow: View {
                     }
                 }
                 .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.muted.color)
             }
         }
     }
@@ -400,7 +365,7 @@ private struct ProgressBar: View {
 
     var body: some View {
         Capsule()
-            .fill(.primary.opacity(0.1))
+            .fill(Palette.text.color.opacity(0.12))
             .overlay(alignment: .leading) {
                 GeometryReader { proxy in
                     Capsule()

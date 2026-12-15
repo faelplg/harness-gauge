@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { evaluateAlerts, loadState, notify, saveState } from "./alerts.ts";
+import { deliverAlerts, loadState, saveState, withAlertLock } from "./alerts.ts";
 import { adapters, collectAll } from "./collect.ts";
 import type { HarnessId } from "./types.ts";
 
@@ -10,7 +10,8 @@ const USAGE = `Usage: bun src/cli.ts [--only <harness>] [--force] [--no-alerts]
   Prints normalized source reports as JSON and notifies when a quota crosses
   80% or 95%.
 
-  --only <harness>  Queries only this harness (${HARNESSES.join(", ")}); can be repeated
+  --only <harness>  Queries only this harness (${HARNESSES.join(", ")}); can be repeated.
+                    A partial refresh sends no notifications, like --no-alerts
   --force           Accepted for compatibility. Currently has no effect.
   --no-alerts       Sends no notifications and does not change alert state`;
 
@@ -35,12 +36,12 @@ async function main(argv: string[]): Promise<number> {
     return 2;
   }
 
-  const reports = await collectAll(new Date(), { only, force: values.force });
+  const now = new Date();
+  const reports = await collectAll(now, { only, force: values.force });
 
-  if (!values["no-alerts"]) {
-    const { alerts, next } = evaluateAlerts(reports, await loadState());
-    await Promise.all(alerts.map(notify));
-    await saveState(next);
+  // Only a full refresh evaluates alerts; a partial one would race it over the state.
+  if (!values["no-alerts"] && !only) {
+    await withAlertLock(async () => saveState(await deliverAlerts(reports, await loadState(), now)));
   }
 
   process.stdout.write(JSON.stringify(reports, null, 2) + "\n");

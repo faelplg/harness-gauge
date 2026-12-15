@@ -14,7 +14,11 @@ struct ModelTests {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let report = try decoder.decode(HarnessReport.self, from: Data(json.utf8))
-        #expect(report.headline.text == "○3d")
+        let now = try Date("2026-10-10T03:00:00Z", strategy: .iso8601)
+        let row = try #require(Gauge.rows(reports: [report], now: now).first)
+        #expect(row.state == .stale)
+        #expect(row.text == "stale · 3d ago")
+        #expect(!row.text.contains("91"))
         #expect(report.windows.first?.usedPct == 91)
         #expect(report.message == "Updates when you use Claude Code.")
     }
@@ -25,12 +29,17 @@ struct ModelTests {
           {"harness": "claude", "name": "Claude Code", "short": "CC", "status": "future_status",
            "windows": [{"id": "seven_day", "label": "Week", "usedPct": 91}]},
           {"harness": "codex", "name": "Codex", "short": "CX", "status": "ok",
-           "windows": [{"id": "primary", "label": "Week", "usedPct": 42}]}
+           "windows": [{"id": "primary", "label": "Week", "usedPct": 42}], "dataAsOf": "2026-10-10T02:58:00Z"}
         ]
         """#
-        let reports = try JSONDecoder().decode([HarnessReport].self, from: Data(json.utf8))
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let reports = try decoder.decode([HarnessReport].self, from: Data(json.utf8))
         #expect(reports.first?.status == .unavailable)
-        #expect(reports.map { $0.headline.text } == ["–", "42"])
+        let now = try Date("2026-10-10T03:00:00Z", strategy: .iso8601)
+        let rows = Gauge.rows(reports: reports, now: now)
+        #expect(rows.map(\.text) == ["–", "42% · 2m ago"])
+        #expect(rows.map(\.state) == [.stale, .ok])
     }
 
     @Test func decodesUnlimitedSpendAndExcludesBalancesFromTheHeadline() throws {
@@ -50,8 +59,8 @@ struct ModelTests {
         #expect(report.worstPct == 30)
         #expect(report.windows[1].usedPct == nil)
         #expect(report.windows[1].detail == "$7.50 spent - no limit")
-        #expect(report.windows[1].level == nil)
-        #expect(report.windows[2].level == .normal)
+        #expect(report.windows[1].state == nil)
+        #expect(report.windows[2].state == .ok)
     }
 
     @Test func returnsNoHeadlinePercentageForBalancesAlone() throws {
@@ -78,7 +87,7 @@ struct ModelTests {
         #expect(report.worstPct == nil)
     }
 
-    @Test func cappedExtraKeepsItsHeadlineAndWarningLevels() throws {
+    @Test func cappedExtraKeepsItsHeadlineAndWarningStates() throws {
         for pct in [80, 95] {
             let json = """
             {
@@ -92,8 +101,8 @@ struct ModelTests {
             """
             let report = try JSONDecoder().decode(HarnessReport.self, from: Data(json.utf8))
             #expect(report.worstPct == Double(pct))
-            #expect(report.windows[1].level == (pct == 80 ? .warn : .critical))
-            #expect(report.windows[2].level == .normal)
+            #expect(report.windows[1].state == (pct == 80 ? .warn : .critical))
+            #expect(report.windows[2].state == .ok)
         }
     }
 }
