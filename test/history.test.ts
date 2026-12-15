@@ -254,6 +254,18 @@ describe("file", () => {
     expect((await readdir(dir)).filter((f) => f.endsWith(".tmp"))).toEqual([]);
   }, 30_000);
 
+  test("B5: repeated failed saves leave no temp files behind", async () => {
+    // The target is a non-empty directory: each write succeeds, each rename fails.
+    await mkdir(join(path, "blocker"), { recursive: true });
+    const errors: unknown[] = [];
+    for (let i = 0; i < 5; i++) {
+      await updateHistoryFile((h) => record(h, [report(-10 + i, 30 + i)]), { path, onError: (e) => errors.push(e) });
+      await expect(saveHistory({}, path)).rejects.toThrow();
+    }
+    expect(errors).toHaveLength(5);
+    expect((await readdir(dir)).filter((f) => f.endsWith(".tmp"))).toEqual([]);
+  });
+
   test("B4: concurrent full runs in separate processes lose no reading", async () => {
     const script = `
       import { updateHistoryFile } from ${JSON.stringify(join(root, "src/history.ts"))};
