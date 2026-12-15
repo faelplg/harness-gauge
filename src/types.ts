@@ -11,6 +11,27 @@ export interface QuotaWindow {
   creditBalance?: boolean;
   resetsAt?: Date;
   detail?: string;
+  /** The pace forecast, from the collector's reading history (src/pace.ts). */
+  pace?: Pace;
+}
+
+export type PaceState = "lasts" | "runsOut" | "reached";
+
+/**
+ * The forecast of one window, attached by the collector. The app prefers it
+ * over its plain-% rule.
+ */
+export interface Pace {
+  /** The state shown, after hysteresis. */
+  state: PaceState;
+  /** pace: least-squares projection; early: too few readings, plain % (attention from 80); limit: 100% used. */
+  basis: "pace" | "early" | "limit";
+  /** Projected % at reset, uncapped (only the end mark uses values over 100); null when early or limit. */
+  projectedPct: number | null;
+  /** When the projection reaches 100%, when it does so before reset; null otherwise. */
+  runsOutAt: Date | null;
+  /** The state the latest reading points to, while it waits for a second agreeing reading. */
+  pending: "lasts" | "runsOut" | null;
 }
 
 export type ReportStatus = "ok" | "stale" | "unavailable" | "error";
