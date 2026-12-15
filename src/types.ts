@@ -28,8 +28,14 @@ export interface Pace {
   basis: "pace" | "early" | "limit";
   /** Projected % at reset, uncapped (only the end mark uses values over 100); null when early or limit. */
   projectedPct: number | null;
-  /** When the projection reaches 100%, when it does so before reset; null otherwise. */
+  /** When the latest reading's projection reaches 100%, when it does so before reset; null otherwise. */
   runsOutAt: Date | null;
+  /**
+   * While a slowdown is pending (state runsOut, pending lasts): the run-out
+   * time the confirmed state rested on, so the attention it still shows keeps
+   * its time. Null otherwise, or when that state had no estimate (early window).
+   */
+  confirmedRunsOutAt: Date | null;
   /** The state the latest reading points to, while it waits for a second agreeing reading. */
   pending: "lasts" | "runsOut" | null;
 }

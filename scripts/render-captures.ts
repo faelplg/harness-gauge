@@ -5,8 +5,8 @@ import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { formatAlert } from "../src/alerts.ts";
-import { recordReadings, type History } from "../src/history.ts";
-import { attachPace } from "../src/pace.ts";
+import type { History } from "../src/history.ts";
+import { attachPace, recordReadings } from "../src/pace.ts";
 import type { HarnessReport } from "../src/types.ts";
 
 const { values, positionals } = parseArgs({

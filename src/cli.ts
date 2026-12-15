@@ -41,7 +41,11 @@ async function main(argv: string[]): Promise<number> {
   }
 
   const now = new Date();
-  const reports = await collectWithPace(now, { only, force: values.force });
+  const reports = await collectWithPace(now, {
+    only, force: values.force,
+    // The report still prints: the pace then rests on this run's readings alone.
+    onHistoryError: (error) => console.error(`quota-pill: reading history not saved: ${error instanceof Error ? error.message : String(error)}`),
+  });
 
   // Only a full refresh evaluates alerts; a partial one would race it over the state.
   if (!values["no-alerts"] && !only) {

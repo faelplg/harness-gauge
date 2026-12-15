@@ -1,7 +1,7 @@
 import { claude } from "./adapters/claude.ts";
 import { codex } from "./adapters/codex.ts";
-import { updateHistory } from "./history.ts";
-import { attachPace } from "./pace.ts";
+import { updateHistoryFile } from "./history.ts";
+import { attachPace, recordReadings } from "./pace.ts";
 import { formatAge } from "./state.ts";
 import { UnavailableError, type Adapter, type CollectOptions, type HarnessId, type HarnessReport } from "./types.ts";
 
@@ -60,15 +60,20 @@ export function collectAll(
 /**
  * Collects, adds the readings to the history and attaches each window's pace.
  * A partial run (only) reads the history and adds its reading in memory, but
- * only a full run writes it.
+ * only a full run writes it. If the history cannot be read or written, the
+ * forecast uses what this run has in memory and the collection goes on.
  */
 export async function collectWithPace(
   now = new Date(),
-  options: CollectOptions & { only?: HarnessId[]; historyPath?: string } = {},
+  options: CollectOptions & { only?: HarnessId[]; historyPath?: string; onHistoryError?: (error: unknown) => void } = {},
   collect: typeof collectAll = collectAll,
 ): Promise<HarnessReport[]> {
-  const { historyPath, ...rest } = options;
+  const { historyPath, onHistoryError, ...rest } = options;
   const reports = await collect(now, rest);
-  const history = await updateHistory(reports, now, { partial: rest.only !== undefined, path: historyPath });
+  const history = await updateHistoryFile((saved) => recordReadings(saved, reports, now), {
+    partial: rest.only !== undefined,
+    path: historyPath,
+    onError: onHistoryError,
+  });
   return attachPace(reports, history, now);
 }

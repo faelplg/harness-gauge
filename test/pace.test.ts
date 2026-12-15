@@ -1,20 +1,21 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { collectWithPace } from "../src/collect.ts";
-import { LOOKBACK_MINUTES, recordReadings, type Reading } from "../src/history.ts";
-import { attachPace, paceOf, slope } from "../src/pace.ts";
-import type { HarnessReport, QuotaWindow } from "../src/types.ts";
+import { LOOKBACK_MINUTES, type History, type Reading } from "../src/history.ts";
+import { attachPace, paceOf, recordReadings, slope } from "../src/pace.ts";
+import type { HarnessReport, Pace, QuotaWindow } from "../src/types.ts";
 
 const now = new Date("2026-12-14T12:00:00Z");
 const at = (minutes: number) => now.getTime() + minutes * 60_000;
 /** Readings from the prototype's [minutes from now, %] pairs, in one cycle resetting `resetIn` minutes from now. */
 const readings = (points: Array<[number, number]>, resetIn: number): Reading[] =>
   points.map(([m, pct]) => ({ t: at(m), pct, resetsAt: at(resetIn) }));
-const pace5h = (points: Array<[number, number]>, resetIn: number) =>
-  paceOf(readings(points, resetIn), at(resetIn), LOOKBACK_MINUTES.fiveHour);
+const pace5h = (points: Array<[number, number]>, resetIn: number) => paceOf(readings(points, resetIn), LOOKBACK_MINUTES.fiveHour);
 const minutesFromNow = (date: Date | null) => date === null ? NaN : (date.getTime() - now.getTime()) / 60_000;
+const early = (state: Pace["state"]): Pace =>
+  ({ state, basis: "early", projectedPct: null, runsOutAt: null, confirmedRunsOutAt: null, pending: null });
 
 // The prototype's fixtures (ux-prototypes harness-gauge-v2/index.html).
 const PACE_ATTENTION: Array<[number, number]> = [[-40, 17.4], [-30, 24.3], [-20, 31.2], [-10, 38.1], [-1, 45]];
@@ -42,7 +43,6 @@ describe("AC-G3 pace rule", () => {
     expect(pace.runsOutAt).toBeNull();
     // About 0.2 pp/min from 30% with 191 min to reset: "~69% by reset", as in the design's example.
     expect(pace.projectedPct!).toBeCloseTo(69, 0);
-    expect(pace.projectedPct!).toBeLessThan(100);
   });
 
   test("a projection of exactly 100% runs out", () => {
@@ -68,32 +68,32 @@ describe("AC-G3 pace rule", () => {
     const points: Array<[number, number]> = [[-120, 0], [-100, 40], [-59, 60], [-40, 60], [-20, 60], [-1, 60]];
     expect(pace5h(points, 60)!.state).toBe("lasts");
     // The weekly lookback (24 h) sees the whole rise.
-    const weekly = paceOf(readings(points, 60), at(60), LOOKBACK_MINUTES.weekly)!;
+    const weekly = paceOf(readings(points, 60), LOOKBACK_MINUTES.weekly)!;
     expect(weekly.projectedPct!).toBeGreaterThan(60);
   });
 
-  test("without a reset time or readings there is no pace, so the app keeps its plain rule", () => {
-    expect(paceOf(readings(PACE_ATTENTION, 130), null, 60)).toBeUndefined();
-    expect(paceOf([], at(130), 60)).toBeUndefined();
+  test("non-finite math falls back safely", () => {
+    expect(slope([[0, 1e308], [1, -1e308]])).toBe(0);
+    expect(paceOf([], 60)).toBeUndefined();
   });
 });
 
 describe("AC-G4 early window", () => {
-  const cases: Array<[string, Array<[number, number]>]> = [
-    ["1 reading", [[-1, 0]]],
-    ["2 readings", [[-9, 0], [-1, 0]]],
-    ["3 readings within 15 min", [[-14, 0], [-8, 0], [-1, 0]]],
+  // Each case is early because of one rule alone: the reading count or the span.
+  const cases: Array<[string, number[]]> = [
+    ["1 reading", [-1]],
+    ["2 readings over 20 min (too few readings, enough time)", [-21, -1]],
+    ["3 readings over 14 min (enough readings, too little time)", [-15, -8, -1]],
   ];
-  for (const [name, shape] of cases) {
+  for (const [name, minutes] of cases) {
     test(`${name}: plain %, 79 lasts and 80 runs out`, () => {
       for (const [pct, state] of [[79, "lasts"], [80, "runsOut"]] as const) {
-        const pace = pace5h(shape.map(([m]) => [m, pct]), 290)!;
-        expect(pace).toEqual({ state, basis: "early", projectedPct: null, runsOutAt: null, pending: null });
+        expect(pace5h(minutes.map((m) => [m, pct]), 290)).toEqual(early(state));
       }
     });
   }
 
-  test("3 readings over 15 min or more is a pace", () => {
+  test("3 readings over exactly 15 min is a pace", () => {
     expect(pace5h([[-16, 10], [-8, 12], [-1, 14]], 290)!.basis).toBe("pace");
   });
 });
@@ -103,7 +103,6 @@ describe("AC-G5 hysteresis", () => {
     const pace = pace5h(HYSTERESIS, 150)!;
     expect(pace.state).toBe("lasts");
     expect(pace.pending).toBe("runsOut");
-    // The pending forecast still carries its numbers for the reason line.
     expect(pace.runsOutAt).not.toBeNull();
     expect(pace.projectedPct!).toBeGreaterThan(100);
   });
@@ -114,41 +113,62 @@ describe("AC-G5 hysteresis", () => {
     expect(pace.pending).toBeNull();
   });
 
-  test("flipping back also needs two readings", () => {
-    // Rising fast until -11, then flat: the first flat reading only makes "lasts" pending.
-    const fast: Array<[number, number]> = [[-61, 10], [-51, 20], [-41, 30], [-31, 40], [-21, 50], [-11, 60]];
-    expect(pace5h(fast, 200)!.state).toBe("runsOut");
-    // Flat readings make the slope within the lookback fall; find the reading where it first points to lasts.
-    const steps: Array<[number, number]> = [...fast, ...[-1, 9, 19, 29, 39, 49, 59, 69].map((m): [number, number] => [m, 60])];
-    let previousRaw = "runsOut";
-    let flips = 0;
-    for (let n = fast.length + 1; n <= steps.length; n++) {
-      const p = paceOf(readings(steps.slice(0, n), 200), at(200), 60)!;
-      const raw = p.pending ?? p.state;
-      if (raw === "lasts" && previousRaw === "runsOut") {
-        // The first reading that points to lasts: still runs out, lasts pending.
-        expect(p.state).toBe("runsOut");
-        expect(p.pending).toBe("lasts");
-        const next = paceOf(readings(steps.slice(0, n + 1), 200), at(200), 60)!;
-        expect(next.state).toBe("lasts");
-        expect(next.pending).toBeNull();
-        flips++;
-        break;
-      }
-      previousRaw = raw;
-    }
-    expect(flips).toBe(1);
-  });
-
   test("a single dip does not flip a run-out state", () => {
     const pace = pace5h([[-50, 10], [-40, 25], [-30, 40], [-20, 55], [-10, 70], [-1, 70.5]], 100)!;
     expect(pace.state).toBe("runsOut");
   });
 });
 
+describe("AC-G5 hysteresis through the saved history (collectWithPace)", () => {
+  let dir: string;
+  let historyPath: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "qp-pace-"));
+    historyPath = join(dir, "history.json");
+  });
+  afterEach(() => rm(dir, { recursive: true, force: true }));
+
+  const run = async (minutes: number, windows: QuotaWindow[]) => {
+    const report: HarnessReport = { harness: "codex", name: "Codex", short: "CX", status: "ok", dataAsOf: new Date(at(minutes)), windows };
+    const out = await collectWithPace(new Date(at(minutes)), { historyPath }, async () => [report]);
+    return out[0]!.windows[0]!.pace!;
+  };
+  const weeklyAt = (pct: number): QuotaWindow[] =>
+    [{ id: "secondary", label: "Week", windowMinutes: 10080, usedPct: pct, resetsAt: new Date(at(3000)) }];
+  const fiveHourAt = (pct: number): QuotaWindow[] =>
+    [{ id: "primary", label: "5h", windowMinutes: 300, usedPct: pct, resetsAt: new Date(at(200)) }];
+
+  test("into attention: two agreeing readings flip it, even when spacing drops the first", async () => {
+    // Weekly readings 2 minutes apart, inside the 5-minute spacing: 80% is pruned before 81% arrives.
+    expect(await run(0, weeklyAt(79))).toMatchObject({ state: "lasts", pending: null });
+    expect(await run(2, weeklyAt(80))).toMatchObject({ state: "lasts", pending: "runsOut" });
+    expect(await run(4, weeklyAt(81))).toMatchObject({ state: "runsOut", pending: null });
+  });
+
+  test("out of attention: the lookback dropping the readings that set the state does not drop the state", async () => {
+    // 0.5 pp/min to 55%: runs out, confirmed at -100, running out at -10.
+    for (const [m, pct] of [[-130, 40], [-120, 45], [-110, 50], [-100, 55]] as const) await run(m, fiveHourAt(pct));
+    expect(await run(-100, fiveHourAt(55))).toMatchObject({ state: "runsOut", pending: null });
+    // 70 minutes later only this reading is within the 60-minute lookback: early, 60% lasts.
+    const pending = await run(-30, fiveHourAt(60));
+    expect(pending).toMatchObject({ state: "runsOut", basis: "early", pending: "lasts" });
+    // B2: the attention still shown keeps the run-out time it rested on.
+    expect(minutesFromNow(pending.confirmedRunsOutAt)).toBeCloseTo(-10, 6);
+    // The second agreeing reading flips it.
+    expect(await run(-20, fiveHourAt(61))).toMatchObject({ state: "lasts", pending: null, confirmedRunsOutAt: null });
+  });
+
+  test("a pending slowdown from an early attention state has no run-out time to keep", async () => {
+    expect(await run(0, weeklyAt(85))).toMatchObject({ state: "runsOut", basis: "early" });
+    await run(10, weeklyAt(85));
+    // Flat over 20 minutes with 3 readings: a pace that lasts, pending.
+    expect(await run(20, weeklyAt(85))).toMatchObject({ state: "runsOut", pending: "lasts", confirmedRunsOutAt: null });
+  });
+});
+
 describe("AC-G6 limit reached", () => {
   test("100% on the first reading is reached at once, with no pending", () => {
-    expect(pace5h([[-1, 100]], 65)).toEqual({ state: "reached", basis: "limit", projectedPct: null, runsOutAt: null, pending: null });
+    expect(pace5h([[-1, 100]], 65)).toEqual({ ...early("reached"), basis: "limit" });
   });
 
   test("reaching 100% after lasting needs no second reading", () => {
@@ -165,8 +185,7 @@ describe("AC-G6 limit reached", () => {
     // The window reset 5 minutes ago; the new cycle resets in 295 minutes.
     const after = report(2, 295, -1);
     history = recordReadings(history, [after], now);
-    const pace = attachPace([after], history, now)[0]!.windows[0]!.pace!;
-    expect(pace).toEqual({ state: "lasts", basis: "early", projectedPct: null, runsOutAt: null, pending: null });
+    expect(attachPace([after], history, now)[0]!.windows[0]!.pace!).toEqual(early("lasts"));
   });
 });
 
@@ -198,11 +217,10 @@ describe("collector pace", () => {
   });
 
   test("a weekly-only Codex window uses the 24 h lookback", () => {
-    // Readings over 20 h: inside the weekly lookback, far outside the 5-hour one.
     const weeklyOnly = (minutes: number, pct: number) => reportAt(minutes, pct, [
       { id: "primary", label: "Week", windowMinutes: 10080, usedPct: pct, resetsAt: new Date(at(600)) },
     ]);
-    let history = {};
+    let history: History = {};
     const points: Array<[number, number]> = [[-1200, 20], [-800, 40], [-400, 60], [-1, 80]];
     for (const [m, pct] of points) history = recordReadings(history, [weeklyOnly(m, pct)], new Date(at(m)));
     const pace = attachPace([weeklyOnly(-1, 80)], history, now)[0]!.windows[0]!.pace!;
@@ -211,10 +229,11 @@ describe("collector pace", () => {
     expect(pace.state).toBe("runsOut");
   });
 
-  test("windows of unknown length, credit balances and failed reports get no pace", () => {
+  test("windows of unknown length or without a reset time, credit balances and failed reports get no pace", () => {
     const odd = reportAt(-1, 50, [
       { id: "daily", label: "Day", windowMinutes: 1440, usedPct: 50, resetsAt: new Date(at(60)) },
       { id: "credits", label: "Credits", windowMinutes: 300, usedPct: 50, creditBalance: true, resetsAt: new Date(at(60)) },
+      { id: "reset", label: "5h", windowMinutes: 300, usedPct: 0 },
     ]);
     const out = attachPace([odd, { ...reportAt(-1, 50), status: "error" }], recordReadings({}, [odd], now), now);
     expect(out[0]!.windows.every((w) => w.pace === undefined)).toBe(true);

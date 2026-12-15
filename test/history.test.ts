@@ -1,15 +1,20 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { collectWithPace } from "../src/collect.ts";
-import { addReading, loadHistory, recordReadings, updateHistory, type Reading } from "../src/history.ts";
+import {
+  addReading, EXPIRE_AFTER_MS, loadHistory, saveHistory, updateHistoryFile, type History, type Reading,
+} from "../src/history.ts";
+import { recordReadings } from "../src/pace.ts";
 import type { HarnessReport } from "../src/types.ts";
 
+const root = join(import.meta.dir, "..");
 const now = new Date("2026-12-14T12:00:00Z");
 const at = (minutes: number) => now.getTime() + minutes * 60_000;
 const reset = at(130);
-const reading = (minutes: number, pct: number, resetsAt: number | null = reset): Reading => ({ t: at(minutes), pct, resetsAt });
+const reading = (minutes: number, pct: number, resetsAt = reset): Reading => ({ t: at(minutes), pct, resetsAt });
+const readingsOf = (history: History, key: string) => history[key]?.readings;
 
 const report = (minutes: number, pct: number, over: Partial<HarnessReport> = {}): HarnessReport => ({
   harness: "claude", name: "Claude Code", short: "CC", status: "ok", dataAsOf: new Date(at(minutes)),
@@ -19,6 +24,7 @@ const report = (minutes: number, pct: number, over: Partial<HarnessReport> = {})
   ],
   ...over,
 });
+const record = (history: History, reports: HarnessReport[]) => recordReadings(history, reports, now);
 
 let dir: string;
 let path: string;
@@ -37,9 +43,9 @@ describe("readings", () => {
     // The same dataAsOf is the same reading, whatever a later poll reports with it.
     list = addReading(list, reading(-10, 25), "fiveHour");
     expect(list).toEqual([reading(-10, 20)]);
-    const history = recordReadings(recordReadings({}, [report(-5, 30)], now), [report(-5, 30)], now);
-    expect(history["claude:five_hour"]).toEqual([reading(-5, 30)]);
-    expect(history["claude:seven_day"]).toHaveLength(1);
+    const history = record(record({}, [report(-5, 30)]), [report(-5, 30)]);
+    expect(readingsOf(history, "claude:five_hour")).toEqual([reading(-5, 30)]);
+    expect(readingsOf(history, "claude:seven_day")).toHaveLength(1);
   });
 
   test("only the lookback is kept: 60 min for 5-hour, 24 h for weekly", () => {
@@ -58,7 +64,6 @@ describe("readings", () => {
 
   test("kept readings are spaced, the newest is always kept, and fast polls cannot push old ones out", () => {
     let five: Reading[] = [];
-    // Every 20 s for 10 minutes.
     for (let s = -600; s <= 0; s += 20) five = addReading(five, { t: now.getTime() + s * 1000, pct: 50 + s / 600, resetsAt: reset }, "fiveHour");
     expect(five.at(-1)!.t).toBe(now.getTime());
     const gaps = five.slice(1, -1).map((r, i) => r.t - five[i]!.t);
@@ -66,7 +71,6 @@ describe("readings", () => {
     expect(five[0]!.t).toBe(at(-10));
     expect(five.length).toBeGreaterThanOrEqual(10);
     expect(five.length).toBeLessThanOrEqual(12);
-    // Weekly: 5 minutes, with the app's 2-minute polls.
     let week: Reading[] = [];
     for (let m = -60; m <= 0; m += 2) week = addReading(week, reading(m, 10), "weekly");
     const weekGaps = week.slice(1, -1).map((r, i) => r.t - week[i]!.t);
@@ -81,19 +85,51 @@ describe("readings", () => {
     expect(list).toHaveLength(3);
     list = addReading(list, reading(-1, 2, reset + 300 * 60_000), "fiveHour");
     expect(list).toEqual([reading(-1, 2, reset + 300 * 60_000)]);
-    // An unknown reset time is its own cycle.
-    expect(addReading(list, reading(0, 3, null), "fiveHour")).toEqual([reading(0, 3, null)]);
+  });
+
+  test("M2: an older or repeated time never replaces newer data, whatever its cycle", () => {
+    const current = [reading(-20, 10, reset + 300 * 60_000), reading(-10, 12, reset + 300 * 60_000)];
+    // A late reading from the previous cycle, or a repeat of the latest time with another reset.
+    expect(addReading(current, reading(-15, 99), "fiveHour")).toBe(current);
+    expect(addReading(current, reading(-10, 99), "fiveHour")).toBe(current);
+    const history = record({ "claude:five_hour": { readings: current, decision: null } }, [report(-15, 99)]);
+    expect(readingsOf(history, "claude:five_hour")).toEqual(current);
+  });
+
+  test("M2: a window zeroed after its reset (no reset time) never enters or rewrites the history", () => {
+    const before = record({}, [report(-10, 40)]);
+    const zeroed = report(-5, 0, { windows: [{ id: "five_hour", label: "5h", windowMinutes: 300, usedPct: 0, detail: "reset since last use" }] });
+    const after = record(before, [zeroed]);
+    expect(readingsOf(after, "claude:five_hour")).toEqual([reading(-10, 40)]);
+    expect(record({}, [zeroed])).toEqual({});
+  });
+
+  test("M2: a reading stamped far ahead of the clock is ignored, and saved ones cannot stall new readings", () => {
+    expect(record({}, [report(60, 30)])["claude:five_hour"]).toBeUndefined();
+    // A file written by a clock that ran ahead holds a reading 2 h in the future.
+    const skewed: History = { "claude:five_hour": { readings: [reading(120, 30)], decision: null } };
+    expect(readingsOf(record(skewed, [report(-1, 31)]), "claude:five_hour")).toEqual([reading(-1, 31)]);
+    // Within 5 minutes of skew a reading still counts.
+    expect(readingsOf(record({}, [report(4, 32)]), "claude:five_hour")).toEqual([reading(4, 32)]);
+  });
+
+  test("M3: windows not read for a day are dropped", () => {
+    const old: History = {
+      "codex:primary": { readings: [{ t: now.getTime() - EXPIRE_AFTER_MS - 60_000, pct: 5, resetsAt: reset }], decision: null },
+      "codex:secondary": { readings: [{ t: now.getTime() - EXPIRE_AFTER_MS + 60_000, pct: 5, resetsAt: reset }], decision: null },
+    };
+    expect(Object.keys(record(old, []))).toEqual(["codex:secondary"]);
   });
 
   test("credit balances, windows of unknown length and failed reports are not recorded", () => {
-    const history = recordReadings({}, [
+    const history = record({}, [
       report(-1, 10, { windows: [
-        { id: "credits", label: "Credits", windowMinutes: 300, usedPct: 10, creditBalance: true },
-        { id: "daily", label: "Day", windowMinutes: 1440, usedPct: 10 },
-        { id: "none", label: "None", windowMinutes: 300, usedPct: null },
+        { id: "credits", label: "Credits", windowMinutes: 300, usedPct: 10, creditBalance: true, resetsAt: new Date(reset) },
+        { id: "daily", label: "Day", windowMinutes: 1440, usedPct: 10, resetsAt: new Date(reset) },
+        { id: "none", label: "None", windowMinutes: 300, usedPct: null, resetsAt: new Date(reset) },
       ] }),
       report(-1, 10, { harness: "codex", status: "error" }),
-    ], now);
+    ]);
     expect(history).toEqual({});
   });
 });
@@ -103,62 +139,142 @@ describe("file", () => {
     expect(await loadHistory(join(dir, "missing.json"))).toEqual({});
   });
 
-  test("a corrupt file is empty, and malformed entries are skipped", async () => {
+  test("a corrupt file is empty", async () => {
     await writeFile(path, "{not json");
     expect(await loadHistory(path)).toEqual({});
     await writeFile(path, JSON.stringify([1, 2]));
     expect(await loadHistory(path)).toEqual({});
+  });
+
+  test("M3: entries are canonical: valid ranges only, extra fields dropped, one per time, sorted, one cycle", async () => {
+    const r = (m: number, pct: unknown, resetsAt: unknown = reset, extra = {}) => ({ t: at(m), pct, resetsAt, ...extra });
     await writeFile(path, JSON.stringify({
-      "claude:five_hour": [{ t: at(-5), pct: 30, resetsAt: reset }, { t: "x", pct: 1, resetsAt: null }, null, { t: at(-9), pct: 25, resetsAt: null }],
-      "codex:primary": "nope",
+      "claude:five_hour": {
+        readings: [
+          r(-5, 30, reset, { note: "x", nested: { a: 1 } }), r(-9, 25), r(-9, 99), r(-7, "x"), r(-6, -1), r(-4, 31, null),
+          { t: 5, pct: 1, resetsAt: reset }, { t: at(-3), pct: 1, resetsAt: 1e20 }, null, r(-20, 10, reset - 300 * 60_000),
+        ],
+        decision: { t: at(-5), state: "runsOut", raw: "lasts", runsOutAt: at(30), extra: true },
+      },
+      "claude:seven_day": { readings: [r(-1, 40, at(5000))], decision: { t: at(-2), state: "lasts", raw: "lasts", runsOutAt: null } },
+      "codex:primary": [r(-3, 7)],
+      "codex:secondary": "nope",
+      "codex:other": { readings: [r(-3, "bad")] },
     }));
     expect(await loadHistory(path)).toEqual({
-      "claude:five_hour": [{ t: at(-9), pct: 25, resetsAt: null }, { t: at(-5), pct: 30, resetsAt: reset }],
+      "claude:five_hour": {
+        readings: [reading(-9, 25), reading(-5, 30)],
+        decision: { t: at(-5), state: "runsOut", raw: "lasts", runsOutAt: at(30) },
+      },
+      // A decision made at another reading than the latest is dropped (it is replayed instead).
+      "claude:seven_day": { readings: [reading(-1, 40, at(5000))], decision: null },
+      // The 3a-era list format still loads.
+      "codex:primary": { readings: [reading(-3, 7)], decision: null },
     });
   });
 
   test("a full run writes the file and keeps other windows", async () => {
-    await writeFile(path, JSON.stringify({ "codex:primary": [{ t: at(-3), pct: 7, resetsAt: null }] }));
-    await updateHistory([report(-1, 30)], now, { path });
+    await writeFile(path, JSON.stringify({ "codex:primary": { readings: [reading(-3, 7)], decision: null } }));
+    await updateHistoryFile((h) => record(h, [report(-1, 30)]), { path });
     const saved = JSON.parse(await readFile(path, "utf8"));
-    expect(saved["claude:five_hour"]).toEqual([reading(-1, 30)]);
-    expect(saved["codex:primary"]).toEqual([{ t: at(-3), pct: 7, resetsAt: null }]);
+    expect(saved["claude:five_hour"].readings).toEqual([reading(-1, 30)]);
+    expect(saved["codex:primary"]).toEqual({ readings: [reading(-3, 7)], decision: null });
   });
 
   test("--only reads the history and adds its reading in memory, without writing", async () => {
-    const before = [reading(-30, 10), reading(-20, 17), reading(-10, 24)];
-    await writeFile(path, JSON.stringify({ "claude:five_hour": before }));
+    const before = { "claude:five_hour": { readings: [reading(-30, 10), reading(-20, 17), reading(-10, 24)], decision: null } };
+    await writeFile(path, JSON.stringify(before));
     const mtime = (await stat(path)).mtimeMs;
     const out = await collectWithPace(now, { only: ["claude"], historyPath: path }, async () => [report(-1, 31)]);
-    expect(JSON.parse(await readFile(path, "utf8"))).toEqual({ "claude:five_hour": before });
+    expect(JSON.parse(await readFile(path, "utf8"))).toEqual(before);
     expect((await stat(path)).mtimeMs).toBe(mtime);
+    expect(await readdir(dir)).toEqual(["history.json"]);
     // The in-memory reading still counts: four readings over 29 min give a pace.
     expect(out[0]!.windows[0]!.pace!.basis).toBe("pace");
-    // Without --only the same run writes it.
     await collectWithPace(now, { historyPath: path }, async () => [report(-1, 31)]);
-    expect(JSON.parse(await readFile(path, "utf8"))["claude:five_hour"]).toEqual([...before, reading(-1, 31)]);
+    expect(JSON.parse(await readFile(path, "utf8"))["claude:five_hour"].readings)
+      .toEqual([...before["claude:five_hour"].readings, reading(-1, 31)]);
   });
 
-  test("the file is written atomically, with no temp file left behind", async () => {
-    await updateHistory([report(-1, 30)], now, { path });
-    const { readdir } = await import("node:fs/promises");
-    expect(await readdir(dir)).toEqual(["history.json"]);
-  });
-});
-
-test("a run with no new reading does not create or rewrite the file", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "qp-history-"));
-  try {
-    const path = join(dir, "history.json");
-    await updateHistory([report(-1, 10, { status: "unavailable", windows: [] })], now, { path });
-    const { readdir } = await import("node:fs/promises");
+  test("a run with no new reading does not create or rewrite the file", async () => {
+    await updateHistoryFile((h) => record(h, [report(-1, 10, { status: "unavailable", windows: [] })]), { path });
     expect(await readdir(dir)).toEqual([]);
-    await updateHistory([report(-1, 30)], now, { path });
+    await updateHistoryFile((h) => record(h, [report(-1, 30)]), { path });
     const mtime = (await stat(path)).mtimeMs;
     await Bun.sleep(5);
-    await updateHistory([report(-1, 30)], now, { path });
+    await updateHistoryFile((h) => record(h, [report(-1, 30)]), { path });
     expect((await stat(path)).mtimeMs).toBe(mtime);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+  });
+
+  test("N2: a reader always sees the complete old or new document, never a partial one", async () => {
+    const doc = (pct: number): History => Object.fromEntries(Array.from({ length: 300 }, (_, i) =>
+      [`claude:w${i}`, { readings: Array.from({ length: 20 }, (_, j) => reading(-j, pct)), decision: null }]));
+    const a = JSON.stringify(doc(10));
+    const b = JSON.stringify(doc(20));
+    await saveHistory(doc(10), path);
+    let writing = true;
+    const writer = (async () => {
+      for (let i = 0; i < 40; i++) await saveHistory(doc(i % 2 ? 10 : 20), path);
+      writing = false;
+    })();
+    let reads = 0;
+    while (writing) {
+      const text = await readFile(path, "utf8");
+      const parsed = JSON.stringify(JSON.parse(text));
+      expect(parsed === a || parsed === b).toBe(true);
+      reads++;
+    }
+    await writer;
+    expect(reads).toBeGreaterThan(5);
+    expect((await readdir(dir)).filter((f) => f.endsWith(".tmp"))).toEqual([]);
+  });
+
+  test("B4: concurrent full runs in separate processes lose no reading", async () => {
+    const script = `
+      import { updateHistoryFile } from ${JSON.stringify(join(root, "src/history.ts"))};
+      const { HISTORY, TAG, NOW } = process.env;
+      const now = Number(NOW);
+      for (let i = 0; i < 25; i++) {
+        await updateHistoryFile((h) => {
+          // A slow merge widens the window in which an unlocked writer would lose the other's keys.
+          const until = Date.now() + 2; while (Date.now() < until) {}
+          return { ...h, [TAG + ":" + i]: { readings: [{ t: now, pct: i, resetsAt: now + 3600000 }], decision: null } };
+        }, { path: HISTORY });
+      }
+    `;
+    const spawn = (tag: string) => Bun.spawn([process.execPath, "-e", script], {
+      cwd: root, env: { ...Bun.env, HISTORY: path, TAG: tag, NOW: String(Date.now()) }, stderr: "pipe",
+    });
+    const children = [spawn("a"), spawn("b"), spawn("c")];
+    expect(await Promise.all(children.map((c) => c.exited))).toEqual([0, 0, 0]);
+    const keys = Object.keys(JSON.parse(await readFile(path, "utf8")));
+    expect(keys.length).toBe(75);
+  }, 30_000);
+
+  test("M1: a history that cannot be written still gives the report, its pace and the CLI's JSON", async () => {
+    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    try {
+      const time = Date.now();
+      await Bun.write(join(home, ".codex", "sessions", "session.jsonl"), JSON.stringify({
+        timestamp: new Date(time - 60_000).toISOString(), type: "event_msg",
+        payload: { type: "token_count", rate_limits: { primary: { used_percent: 12, window_minutes: 300, resets_at: Math.floor((time + 3_600_000) / 1000) } } },
+      }) + "\n");
+      // The history path is a directory: the lock works, but the file can be neither read nor replaced.
+      await mkdir(join(home, "cache", "quota-pill", "history.json", "blocker"), { recursive: true });
+      const child = Bun.spawn([process.execPath, "src/cli.ts", "--no-alerts"], {
+        cwd: root,
+        env: { ...Bun.env, HOME: home, CODEX_HOME: join(home, ".codex"), XDG_CACHE_HOME: join(home, "cache") },
+        stdout: "pipe", stderr: "pipe",
+      });
+      const [stdout, stderr] = [await new Response(child.stdout).text(), await new Response(child.stderr).text()];
+      expect(await child.exited).toBe(0);
+      const reports = JSON.parse(stdout) as HarnessReport[];
+      const codex = reports.find((r) => r.harness === "codex")!;
+      expect(codex.status).toBe("ok");
+      expect(codex.windows[0]!.pace).toMatchObject({ state: "lasts", basis: "early" });
+      expect(stderr).toContain("reading history not saved");
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
 });
