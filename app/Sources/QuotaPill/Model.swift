@@ -17,11 +17,13 @@ struct QuotaWindow: Decodable, Identifiable, Equatable {
     let detail: String?
     /// Length of the window in minutes (300, 10080), when the source reports it.
     let windowMinutes: Int?
+    /// The collector's pace forecast, when it has one for this window.
+    let pace: Pace?
 }
 
 extension QuotaWindow {
     private enum CodingKeys: String, CodingKey {
-        case id, label, usedPct, creditBalance, resetsAt, detail, windowMinutes
+        case id, label, usedPct, creditBalance, resetsAt, detail, windowMinutes, pace
     }
 
     /// A malformed length (such as 300.5) is dropped, not fatal: the window
@@ -35,6 +37,8 @@ extension QuotaWindow {
         resetsAt = try? c.decodeIfPresent(Date.self, forKey: .resetsAt)
         detail = try? c.decodeIfPresent(String.self, forKey: .detail)
         windowMinutes = try? c.decodeIfPresent(Int.self, forKey: .windowMinutes)
+        // A malformed forecast is dropped: the row then follows the plain-% rule.
+        pace = try? c.decodeIfPresent(Pace.self, forKey: .pace)
     }
 }
 

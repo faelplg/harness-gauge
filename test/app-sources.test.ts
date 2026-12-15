@@ -170,3 +170,33 @@ describe("accessibility wiring (AC-G15)", () => {
     expect(item).toContain("button.setAccessibilityValue(Bar.accessibilityValue(tools, now: now))");
   });
 });
+
+describe("VoiceOver bindings (AC-G15, CDO: attention never without its reason)", () => {
+  // SwiftUI builds no accessibility tree without an assistive client, so a
+  // headless test cannot read the row's element; these pin the bindings in the
+  // source instead. The values themselves are checked in PaceTests.swift, and
+  // the status item's through StatusItemController.apply.
+  const body = (text: string, start: string) => {
+    const from = text.indexOf(start);
+    expect(from).toBeGreaterThanOrEqual(0);
+    const next = text.indexOf("\nprivate struct ", from + start.length);
+    return text.slice(from, next === -1 ? undefined : next);
+  };
+
+  test("each panel row is one element with the row model's label and value", async () => {
+    const row = body(await Bun.file(join(sources, "PanelView.swift")).text(), "private struct LimitRow: View");
+    expect(row).toContain(".accessibilityElement(children: .ignore)");
+    expect(row).toContain(".accessibilityLabel(row.accessibilityLabel)");
+    expect(row).toContain(".accessibilityValue(row.accessibilityValue)");
+    // The reason line is drawn too, not only spoken.
+    expect(row).toMatch(/Text\(row\.reason\)/);
+  });
+
+  test("the live status item puts its statuses on the button through apply, which sets the VoiceOver value", async () => {
+    const text = await Bun.file(join(sources, "StatusItem.swift")).text();
+    const show = body(text, "func show(_ tools: [ToolStatus], now: Date)");
+    expect(show.slice(0, show.indexOf("static func apply"))).toMatch(/Self\.apply\(\s*tools, now: now,[\s\S]*?to: button\s*\)/);
+    const apply = body(text, "static func apply(");
+    expect(apply).toContain("button.setAccessibilityValue(Bar.accessibilityValue(tools, now: now))");
+  });
+});

@@ -7,10 +7,42 @@ export interface QuotaWindow {
   windowMinutes?: number;
   /** 0-100, already clamped; null when the source has no limit. */
   usedPct: number | null;
+  /**
+   * The source reported a % outside 0-100, so usedPct is only its clamped
+   * value: shown, but never recorded as a reading for the pace forecast.
+   */
+  pctOutOfRange?: boolean;
   /** Prepaid credit balance: exclude from the headline and alerts; use neutral row colors. */
   creditBalance?: boolean;
   resetsAt?: Date;
   detail?: string;
+  /** The pace forecast, from the collector's reading history (src/pace.ts). */
+  pace?: Pace;
+}
+
+export type PaceState = "lasts" | "runsOut" | "reached";
+
+/**
+ * The forecast of one window, attached by the collector. The app prefers it
+ * over its plain-% rule.
+ */
+export interface Pace {
+  /** The state shown, after hysteresis. */
+  state: PaceState;
+  /** pace: least-squares projection; early: too few readings, plain % (attention from 80); limit: 100% used. */
+  basis: "pace" | "early" | "limit";
+  /** Projected % at reset, uncapped (only the end mark uses values over 100); null when early or limit. */
+  projectedPct: number | null;
+  /** When the latest reading's projection reaches 100%, when it does so before reset; null otherwise. */
+  runsOutAt: Date | null;
+  /**
+   * While a slowdown is pending (state runsOut, pending lasts): the run-out
+   * time the confirmed state rested on, so the attention it still shows keeps
+   * its time. Null otherwise, or when that state had no estimate (early window).
+   */
+  confirmedRunsOutAt: Date | null;
+  /** The state the latest reading points to, while it waits for a second agreeing reading. */
+  pending: "lasts" | "runsOut" | null;
 }
 
 export type ReportStatus = "ok" | "stale" | "unavailable" | "error";
@@ -44,6 +76,11 @@ export interface Adapter {
 
 /** Thrown for expected, user-fixable conditions; the message is shown as is. */
 export class UnavailableError extends Error {}
+
+/** Whether a source's % is a real reading in 0-100, before any clamping. */
+export function pctInRange(n: number): boolean {
+  return Number.isFinite(n) && n >= 0 && n <= 100;
+}
 
 export function clampPct(n: number): number {
   if (!Number.isFinite(n)) return 0;

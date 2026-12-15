@@ -66,11 +66,13 @@ struct RenderTests {
         }
     }
 
-    /// AC-G17: two 3-digit % segments fit the ~145 pt budget.
+    /// AC-G17: two 3-digit % segments fit the budget of content width, with
+    /// the logo 16, glyph 14, % 13 and gap 6 sizes as approved.
     @Test func twoFullSegmentsFitTheWidthBudget() {
         let full = [BarSegment(tool: .claude, glyph: .reached, text: "100%"), BarSegment(tool: .codex, glyph: .reached, text: "100%")]
         let width = BarRenderer.width(full, theme: Theme(appearance: .light, increaseContrast: false))
-        #expect(width <= 145)
+        // CDO accepted 149 pt of content with monospaced digits on 2026-12-15.
+        #expect(width <= 149, "two 100% segments: \(width) pt, over the 149 pt budget")
     }
 
     /// AC-G14: the image is as tall as the menu bar it is given (the live item

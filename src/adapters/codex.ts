@@ -1,7 +1,7 @@
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { clampPct, UnavailableError, type Adapter, type QuotaWindow } from "../types.ts";
+import { clampPct, pctInRange, UnavailableError, type Adapter, type QuotaWindow } from "../types.ts";
 
 interface RawWindow {
   used_percent?: unknown;
@@ -73,6 +73,7 @@ export function parseCodex(snapshot: CodexSnapshot, now: Date) {
       label: windowLabel(raw.window_minutes),
       windowMinutes: windowMinutes(raw.window_minutes),
       usedPct: expired ? 0 : clampPct(usedPct),
+      pctOutOfRange: !expired && !pctInRange(usedPct) ? true : undefined,
       resetsAt: expired ? undefined : resetsAt,
       detail: expired ? "reset since last use" : undefined,
     });

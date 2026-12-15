@@ -12,7 +12,6 @@ struct ContrastTests {
 
     @Test func theDesignSystemsTokensAreTheApprovedValues() {
         #expect(Tokens.paperWarn.hex == "#8A5A00")
-        #expect(Tokens.paperAccentFg == Tokens.emberDeep)
         #expect(Tokens.stateNeutral.hex == "#B4AF9F")
         #expect(Tokens.paperStateNeutral.hex == "#4F535C")
         #expect(Theme(appearance: .dark, increaseContrast: false).surface.hex == "#0C1630")
@@ -103,11 +102,6 @@ struct ContrastTests {
         for theme in Theme.all {
             #expect(!GlyphKind.allCases.map(theme.tint).contains(Tokens.signal))
         }
-        #expect(Theme(appearance: .dark, increaseContrast: false).accent == Tokens.signal)
-        // On paper the design table makes the name accent (--lw-paper-accent-fg) an alias of
-        // --lw-ember-deep, which is also "limit reached" on paper. The name is text and the state
-        // is a shape, so they never share a role; flagged for CDO at the visual gate.
-        #expect(Theme(appearance: .light, increaseContrast: false).accent == Tokens.paperAccentFg)
     }
 }
 

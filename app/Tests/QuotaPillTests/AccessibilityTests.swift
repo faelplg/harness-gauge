@@ -13,7 +13,7 @@ struct AccessibilityTests {
         ])
         #expect(Bar.accessibilityLabel == "Harness Gauge, 5-hour limits")
         #expect(Bar.accessibilityValue(tools, now: now)
-            == "Claude Code, 5-hour limit, 85% used, runs out before reset, resets in 2 h 10 min. "
+            == "Claude Code, 5-hour limit, 85% used, runs out before reset, no run-out estimate yet, resets in 2 h 10 min. "
             + "Codex, weekly limit, 22% used, lasts until reset, resets in 5 days 2 h")
     }
 
@@ -35,7 +35,7 @@ struct AccessibilityTests {
             "lasts until reset, 52% used, resets in 5 days 2 h",
         ])
         let attention = PanelText.rows(Fixture.tools([try Fixture.report(windows: [Fixture.fiveHour(85)])])[0], now: now)
-        #expect(attention.first?.accessibilityValue == "runs out before reset, 85% used, resets in 2 h 10 min")
+        #expect(attention.first?.accessibilityValue == "runs out before reset, 85% used, no run-out estimate yet, resets in 2 h 10 min")
     }
 
     @Test func noAbbreviationAppearsInTheUI() throws {
