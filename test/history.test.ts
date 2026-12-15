@@ -206,28 +206,33 @@ describe("file", () => {
     expect((await stat(path)).mtimeMs).toBe(mtime);
   });
 
-  test("N2: a reader always sees the complete old or new document, never a partial one", async () => {
-    const doc = (pct: number): History => Object.fromEntries(Array.from({ length: 300 }, (_, i) =>
+  test("N2: a reader in another process always sees the complete old or new document", async () => {
+    // A few MB, so a non-atomic write would be visible half-done.
+    const doc = (pct: number): History => Object.fromEntries(Array.from({ length: 2000 }, (_, i) =>
       [`claude:w${i}`, { readings: Array.from({ length: 20 }, (_, j) => reading(-j, pct)), decision: null }]));
-    const a = JSON.stringify(doc(10));
-    const b = JSON.stringify(doc(20));
     await saveHistory(doc(10), path);
-    let writing = true;
-    const writer = (async () => {
-      for (let i = 0; i < 40; i++) await saveHistory(doc(i % 2 ? 10 : 20), path);
-      writing = false;
-    })();
-    let reads = 0;
-    while (writing) {
-      const text = await readFile(path, "utf8");
-      const parsed = JSON.stringify(JSON.parse(text));
-      expect(parsed === a || parsed === b).toBe(true);
-      reads++;
-    }
-    await writer;
-    expect(reads).toBeGreaterThan(5);
+    const stop = join(dir, "stop");
+    const reader = Bun.spawn([process.execPath, "-e", `
+      const { readFileSync, existsSync } = require("node:fs");
+      let reads = 0, bad = 0;
+      while (!existsSync(process.env.STOP)) {
+        try {
+          const d = JSON.parse(readFileSync(process.env.FILE, "utf8"));
+          const pct = d["claude:w1999"].readings[19].pct;
+          if (Object.keys(d).length !== 2000 || (pct !== 10 && pct !== 20)) bad++;
+        } catch { bad++; }
+        reads++;
+      }
+      console.log(JSON.stringify({ reads, bad }));
+    `], { env: { ...Bun.env, FILE: path, STOP: stop }, stdout: "pipe" });
+    for (let i = 0; i < 30; i++) await saveHistory(doc(i % 2 ? 10 : 20), path);
+    await writeFile(stop, "");
+    const { reads, bad } = JSON.parse(await new Response(reader.stdout).text());
+    expect(await reader.exited).toBe(0);
+    expect(reads).toBeGreaterThan(3);
+    expect(bad).toBe(0);
     expect((await readdir(dir)).filter((f) => f.endsWith(".tmp"))).toEqual([]);
-  });
+  }, 30_000);
 
   test("B4: concurrent full runs in separate processes lose no reading", async () => {
     const script = `
