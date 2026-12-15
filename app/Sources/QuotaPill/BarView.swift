@@ -37,9 +37,9 @@ struct BarView: View {
                     GlyphView(kind: segment.glyph, color: Self.glyphColor(segment.glyph, theme, highlighted: highlighted).color)
                     if let text = segment.text {
                         Text(text)
-                            // Proportional digits: tabular ones make two "100%" segments
-                            // 150 pt wide, past the ~145 pt budget (AC-G17).
                             .font(Typography.bar)
+                            // Tabular digits, so the item does not shift as the % changes (CDO).
+                            .monospacedDigit()
                             .foregroundStyle(Self.textColor(for: segment, theme).color)
                             .fixedSize()
                     }
