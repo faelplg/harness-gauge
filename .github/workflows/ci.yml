@@ -53,6 +53,6 @@ jobs:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
-      - run: bun test test/install-pill.test.ts
+      - run: bun test test/install-pill.test.ts test/package-homebrew.test.ts
       - run: swift build -c release --package-path app
       - run: swift test --package-path app

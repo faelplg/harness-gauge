@@ -53,12 +53,13 @@ enum Collector {
     ///   - only: Restricts the run to one harness.
     ///   - force: Marks a manual refresh. Current adapters read the same sources either way.
     static func collect(only harness: String? = nil, force: Bool = false) async throws -> [HarnessReport] {
-        guard let bun = searchPath
-            .map({ URL(fileURLWithPath: $0).appendingPathComponent("bun") })
-            .first(where: { FileManager.default.isExecutableFile(atPath: $0.path) })
+        let root = try projectRoot()
+        let bunCandidates = [root.appendingPathComponent("libexec/bun")]
+            + searchPath.map { URL(fileURLWithPath: $0).appendingPathComponent("bun") }
+        guard let bun = bunCandidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) })
         else { throw CollectorError.bunNotFound }
 
-        let cli = try projectRoot().appendingPathComponent("src/cli.ts").path
+        let cli = root.appendingPathComponent("src/cli.ts").path
         guard FileManager.default.fileExists(atPath: cli) else {
             throw CollectorError.failed("Cannot locate the collector. Set QUOTA_PILL_ROOT to the project root.")
         }

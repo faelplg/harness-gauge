@@ -36,8 +36,7 @@ MainActor.assumeIsolated {
     #endif
     let delegate = AppDelegate()
     app.delegate = delegate
-    // A menu bar app: no Dock icon and no app menu. The binary has no
-    // Info.plist, so this replaces LSUIElement.
+    // Keep the app out of the Dock when running the binary from a checkout, too.
     app.setActivationPolicy(.accessory)
     app.run()
 }
