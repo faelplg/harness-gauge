@@ -18,6 +18,35 @@ You only need the harnesses you actually use. A tool without recorded usage show
 
 ## Installation
 
+### Homebrew
+
+If you already run Quota Pill from a checkout, run `bun run uninstall-pill` there before switching to Homebrew.
+
+```sh
+brew tap faelplg/quota-pill https://github.com/faelplg/quota-pill
+brew install --build-from-source faelplg/quota-pill/harness-gauge
+brew services start harness-gauge
+```
+
+Homebrew installs Bun and builds the app on your Mac, so the app bundle carries no download quarantine flag. Leave macOS Gatekeeper enabled. Start the service as your logged-in user so the item appears in your menu bar and starts at login.
+
+To upgrade when the tap publishes a new formula version, then restart the running pill:
+
+```sh
+brew update
+brew upgrade --build-from-source harness-gauge
+brew services restart harness-gauge
+```
+
+To uninstall, stop the service first. This unloads the LaunchAgent and removes its login registration before Homebrew removes the app and collector.
+
+```sh
+brew services stop harness-gauge &&
+  brew uninstall harness-gauge
+```
+
+### From a checkout
+
 ```sh
 git clone https://github.com/faelplg/quota-pill.git
 cd quota-pill
@@ -89,7 +118,7 @@ Quota Pill has no server or telemetry. Its sources use the following local data 
 
 - **Claude Code shows "No Claude Code usage recorded yet".** Check that `claude plugin list` shows `quota-pill@quota-pill` as enabled (or that `CLAUDE_CODE_PLUGIN_DIRS` points to the plugin), then send a message in Claude Code. On an API key instead of a Pro or Max plan there are no plan windows to show. Organizations that allow only managed mods block the plugin.
 - **"bun not found".** The pill looks for Bun in `~/.bun/bin`, Homebrew, `/usr/local/bin`, and Nix profiles. Install it in one of those places.
-- **"Cannot locate the collector".** The app finds `src/cli.ts` by walking up from its executable. If you run a copy outside the checkout, set `QUOTA_PILL_ROOT` to the project root.
+- **"Cannot locate the collector".** The Homebrew service sets `QUOTA_PILL_ROOT` to its installation prefix. From a checkout the app finds `src/cli.ts` by walking up from its executable. If you run a copy outside the checkout, set `QUOTA_PILL_ROOT` to the project root.
 - **To see raw data**, run `bun start` in the checkout. It prints the same JSON the pill reads.
 
 ## Development
