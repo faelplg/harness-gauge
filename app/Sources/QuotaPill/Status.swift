@@ -392,6 +392,8 @@ enum Forecast {
     static let tooEarly = "Too early to project a pace"
     /// Said in attention when there is no run-out time to give (early window, unknown reset).
     static let noEstimate = "no run-out estimate yet"
+    /// Said while a slowdown is pending and the run-out time it kept is already behind the clock.
+    static let estimatePassed = "earlier run-out estimate has passed"
 
     static func reason(_ limit: Limit, now: Date) -> Reason {
         let reset = limit.resetsAt.map { Format.resetsIn($0, now: now) } ?? Format.resetUnknown
@@ -413,7 +415,11 @@ enum Forecast {
             return Reason(text: "\(head) · \(reset)", spoken: "\(spokenHead), \(spokenReset)")
         }
         let lead = pending == .runsOut ? "Pace picked up" : "Pace slowed"
-        if pending == .lasts, let confirmed = pace.confirmedRunsOutAt {
+        if pending == .lasts, let confirmed = pace.confirmedRunsOutAt, confirmed <= now {
+            // A kept time behind the clock is no countdown: say it has passed.
+            head += " (\(estimatePassed))"
+            spokenHead += ", \(estimatePassed)"
+        } else if pending == .lasts, let confirmed = pace.confirmedRunsOutAt {
             // The attention glyph stays, so its run-out time stays too.
             let minutes = Format.minutes(from: now, to: confirmed)
             head += " (was running out in ~\(Format.duration(minutes: minutes)))"
@@ -458,7 +464,7 @@ enum Forecast {
         }
         guard limit.state == .runsOut else { return nil }
         let estimate = (pace.pending == .lasts ? pace.confirmedRunsOutAt : pace.runsOutAt)
-            .map { "runs out in about \(spoken($0, now: now))" }
+            .map { pace.pending == .lasts && $0 <= now ? estimatePassed : "runs out in about \(spoken($0, now: now))" }
             ?? (pace.basis == .pace || pace.pending == .lasts ? noEstimate : "\(tooEarly.lowercased()), \(noEstimate)")
         if pace.pending == .lasts { return "\(estimate), pace slowed, glyph changes if the next reading agrees" }
         return estimate

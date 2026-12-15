@@ -171,6 +171,29 @@ struct PaceTests {
          "Claude Code, 5-hour limit, 85% used, runs out before reset, no run-out estimate yet, reset time unknown"),
     ] }
 
+    /// B2: once the clock passes the kept run-out time while the reading is
+    /// still current, the row and the item say it has passed, never "0 min",
+    /// and keep the pending explanation.
+    @Test func aKeptRunOutTimeThatHasPassedIsNotACountdown() throws {
+        let tools = try claude([Fixture.fiveHour(70, pace: Fixture.pace("runsOut", projected: 85, confirmedIn: 40, pending: "lasts"))])
+        let later = now.addingTimeInterval(45 * 60)
+        let row = try #require(PanelText.rows(tools[0], now: later).first)
+        #expect(row.glyph == .runsOut)
+        #expect(row.reason == "Pace slowed: at this pace ~85% by reset (earlier run-out estimate has passed) · resets in 1h 25m. "
+            + "Glyph changes if the next reading agrees.")
+        #expect(row.accessibilityValue == "runs out before reset, 70% used, pace slowed, at this pace about 85% by reset, "
+            + "earlier run-out estimate has passed, resets in 1 h 25 min, glyph changes if the next reading agrees")
+        let item = Bar.accessibilityValue(tools, now: later)
+        #expect(item.hasPrefix("Claude Code, 5-hour limit, 70% used, runs out before reset, earlier run-out estimate has passed, "
+            + "pace slowed, glyph changes if the next reading agrees, resets in 1 h 25 min. "))
+        #expect(!item.contains("0 min,"))
+        // Exactly at the kept time it has passed too; a minute before, it still counts down.
+        let atTime = Bar.accessibilityValue(tools, now: now.addingTimeInterval(40 * 60))
+        #expect(atTime.contains("earlier run-out estimate has passed, pace slowed"))
+        let before = Bar.accessibilityValue(tools, now: now.addingTimeInterval(39 * 60))
+        #expect(before.contains("runs out in about 1 min, pace slowed"))
+    }
+
     static var attentionWindows: [[String: Any]] { attentionCases.map { $0.window } }
 
     @Test func anAttentionRowAlwaysExplainsItselfInWordsAndSpeech() throws {
