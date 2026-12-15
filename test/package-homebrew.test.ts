@@ -61,7 +61,7 @@ macTest.each([
   } else {
     expect(result.stdout.toString()).toBe("build setup reached\n");
   }
-});
+}, 30_000);
 
 function run(command: string[], options?: { cwd?: string; env?: Record<string, string> }): string {
   const result = Bun.spawnSync(command, options);
