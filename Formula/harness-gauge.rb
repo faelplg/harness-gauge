@@ -13,7 +13,12 @@ class HarnessGauge < Formula
   def install
     require "rubygems/version"
 
-    swift_version = Utils.popen_read("swift", "--version")[/\bSwift version (\d+\.\d+(?:\.\d+)?)/i, 1]
+    swift_output = begin
+      Utils.safe_popen_read("swift", "--version")
+    rescue ErrorDuringExecution
+      ""
+    end
+    swift_version = swift_output[/\bSwift version (\d+\.\d+(?:\.\d+)?)/i, 1]
     if !swift_version || Gem::Version.new(swift_version) < Gem::Version.new("6.2")
       detected = swift_version ? "found Swift #{swift_version}" : "could not detect Swift"
       odie <<~EOS
@@ -26,7 +31,7 @@ class HarnessGauge < Formula
     ENV["CLANG_MODULE_CACHE_PATH"] = (buildpath/"swift-module-cache").to_s
     ENV["SWIFTPM_MODULECACHE_OVERRIDE"] = ENV.fetch("CLANG_MODULE_CACHE_PATH")
     system "swift", "build", "-c", "release", "--disable-sandbox", "--package-path", "app"
-    bun = Formula["bun"].opt_bin/"bun"
+    bun = formula_opt_bin("bun")/"bun"
     system bun, "scripts/package-homebrew.ts", prefix, opt_prefix, version.to_s,
            "app/.build/release/QuotaPill", bun
   end

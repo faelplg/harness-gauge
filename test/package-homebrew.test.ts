@@ -33,10 +33,15 @@ class Formula
   end
 end
 
+class ErrorDuringExecution < StandardError
+end
+
 module Utils
-  def self.popen_read(*args)
+  def self.safe_popen_read(*args)
     raise "unexpected command" unless args == ["swift", "--version"]
-    ARGV.fetch(1)
+    banner = ARGV.fetch(1)
+    raise ErrorDuringExecution if banner == "failed Swift probe"
+    banner
   end
 end
 
@@ -51,6 +56,7 @@ macTest.each([
   ["swift-driver version: 1.148.6 Apple Swift version 6.3.3 (swiftlang-6.3.3 clang-2100)", null],
   ["Apple Swift version 6.10.1", null],
   ["swift-driver version: 1.148.6", "could not detect Swift"],
+  ["failed Swift probe", "could not detect Swift"],
 ])("checks the compiler version before starting the build (%s)", (banner, rejection) => {
   const result = Bun.spawnSync(["/usr/bin/ruby", "-e", formulaProbe, join(repo, "Formula/harness-gauge.rb"), banner]);
   expect(result.exitCode).toBe(rejection ? 1 : 0);
