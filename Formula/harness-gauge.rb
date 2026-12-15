@@ -2,7 +2,6 @@ class HarnessGauge < Formula
   desc "Monitor Claude Code and Codex quotas in the macOS menu bar"
   homepage "https://github.com/faelplg/quota-pill"
   url "https://github.com/faelplg/quota-pill.git", tag: "v0.1.1", revision: "902dbbe4e089ad8c18472efe5e88d6962c0ce013"
-  version "0.1.1"
   license "MIT"
   head "https://github.com/faelplg/quota-pill.git", branch: "main"
 
