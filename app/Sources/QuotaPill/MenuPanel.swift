@@ -15,7 +15,7 @@ func menuPanelFrame(anchor: CGRect, visibleFrame: CGRect, size: CGSize) -> CGRec
 /// The panel under the menu bar item: a borderless, non-activating panel that
 /// can still take keyboard focus. The SwiftUI content paints an opaque token
 /// background; the window itself is clear only outside the rounded corners.
-final class MenuPanel: NSPanel {
+class MenuPanel: NSPanel {
     var onCancel: (() -> Void)?
 
     init() {
@@ -56,7 +56,7 @@ final class MenuPanel: NSPanel {
 @MainActor
 final class MenuPanelController: NSObject, NSWindowDelegate {
     let model = PanelModel()
-    private let panel = MenuPanel()
+    private let panel: MenuPanel
     private weak var button: NSStatusBarButton?
     private var measuredSize = CGSize.zero
     private var outsideClickMonitor: Any?
@@ -65,7 +65,8 @@ final class MenuPanelController: NSObject, NSWindowDelegate {
 
     var isOpen: Bool { panel.isVisible }
 
-    init(store: QuotaStore) {
+    init(store: QuotaStore, panel: MenuPanel = MenuPanel()) {
+        self.panel = panel
         super.init()
         let host = NSHostingView(rootView: PanelView(store: store, model: model) { [weak self] size in
             self?.resize(to: size)
@@ -149,7 +150,7 @@ final class MenuPanelController: NSObject, NSWindowDelegate {
         close(returnFocus: false)
     }
 
-    private func resize(to size: CGSize) {
+    func resize(to size: CGSize) {
         guard size.width > 0, size.height > 0 else { return }
         // SwiftUI can report its size during layout, before the panel is visible.
         measuredSize = size
