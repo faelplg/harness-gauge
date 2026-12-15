@@ -66,17 +66,13 @@ struct RenderTests {
         }
     }
 
-    /// AC-G17: two 3-digit % segments fit the ~145 pt budget of content width.
-    /// With tabular digits (CDO follow-up on #37) they measure 149 pt, 4 pt over:
-    /// a known issue until CDO decides, since the logo 16, glyph 14, % 13 and
-    /// gap 6 sizes stay as approved. The hard cap still catches any growth.
+    /// AC-G17: two 3-digit % segments fit the budget of content width, with
+    /// the logo 16, glyph 14, % 13 and gap 6 sizes as approved.
     @Test func twoFullSegmentsFitTheWidthBudget() {
         let full = [BarSegment(tool: .claude, glyph: .reached, text: "100%"), BarSegment(tool: .codex, glyph: .reached, text: "100%")]
         let width = BarRenderer.width(full, theme: Theme(appearance: .light, increaseContrast: false))
-        #expect(width <= 149, "two 100% segments: \(width) pt")
-        withKnownIssue("Tabular digits put two 100% segments at 149 pt, over the ~145 pt budget; pending CDO") {
-            #expect(width <= 145, "two 100% segments: \(width) pt")
-        }
+        // CDO accepted 149 pt of content with monospaced digits on 2026-12-15.
+        #expect(width <= 149, "two 100% segments: \(width) pt, over the 149 pt budget")
     }
 
     /// AC-G14: the image is as tall as the menu bar it is given (the live item

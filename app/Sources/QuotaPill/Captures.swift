@@ -45,7 +45,8 @@ enum Captures {
     private static let increaseContrastScenario = "pace-attention"
     /// The panel-attention capture (AC-G18, AC-G21): pace attention with the end mark.
     private static let attentionScenario = "pace-attention"
-    private static let widthBudget: CGFloat = 145
+    /// AC-G17 content width budget. CDO accepted 149 pt of content with monospaced digits on 2026-12-15.
+    private static let widthBudget: CGFloat = 149
 
     static func run(_ arguments: [String]) -> Int32 {
         guard let dirIndex = arguments.firstIndex(of: "--render-captures"), dirIndex + 1 < arguments.count,
