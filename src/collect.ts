@@ -14,6 +14,11 @@ const TIMEOUT_MS = 12_000;
 /** A reading counts as old after more than 30 minutes without a new one. Mirrored by Status.staleAfter in the app. */
 export const STALE_AFTER_MINUTES = 30;
 
+/** Whether a reading of this age is old: more than STALE_AFTER_MINUTES, so exactly 30 minutes is still current. */
+export function isStale(ageMs: number): boolean {
+  return ageMs > STALE_AFTER_MINUTES * 60_000;
+}
+
 async function run(adapter: Adapter, now: Date, options: CollectOptions): Promise<HarnessReport> {
   const base = { harness: adapter.harness, name: adapter.name, short: adapter.short };
   try {
@@ -26,7 +31,7 @@ async function run(adapter: Adapter, now: Date, options: CollectOptions): Promis
       if (!Number.isFinite(ageMs)) {
         throw new UnavailableError(`The recorded ${adapter.name} usage has an invalid timestamp.`);
       }
-      if (ageMs > STALE_AFTER_MINUTES * 60_000) {
+      if (isStale(ageMs)) {
         return { ...base, ...report, status: "stale", staleAge: formatAge(ageMs) };
       }
     }
