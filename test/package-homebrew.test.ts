@@ -10,6 +10,59 @@ const repo = join(import.meta.dir, "..");
 const macTest = process.platform === "darwin" ? test : test.skip;
 const agentFile = "homebrew.mxcl.harness-gauge.plist";
 
+// Load the real formula with a minimal DSL stub. Stop as soon as install reaches the build setup.
+const formulaProbe = `
+class Formula
+  def self.desc(*); end
+  def self.homepage(*); end
+  def self.url(*); end
+  def self.version(*); end
+  def self.license(*); end
+  def self.head(*); end
+  def self.depends_on(*); end
+  def self.service; end
+  def self.test; end
+
+  def buildpath
+    puts "build setup reached"
+    exit 0
+  end
+
+  def odie(message)
+    abort message
+  end
+end
+
+module Utils
+  def self.popen_read(*args)
+    raise "unexpected command" unless args == ["swift", "--version"]
+    ARGV.fetch(1)
+  end
+end
+
+load ARGV.fetch(0)
+HarnessGauge.new.install
+`;
+
+macTest.each([
+  ["Apple Swift version 6.0.3 (swiftlang-6.0.3 clang-1600)", "found Swift 6.0.3"],
+  ["Apple Swift version 6.1.2 (swiftlang-6.1.2 clang-1700)", "found Swift 6.1.2"],
+  ["swift-driver version: 1.120.5 Apple Swift version 6.2 (swiftlang-6.2 clang-1700)", null],
+  ["swift-driver version: 1.148.6 Apple Swift version 6.3.3 (swiftlang-6.3.3 clang-2100)", null],
+  ["Apple Swift version 6.10.1", null],
+  ["swift-driver version: 1.148.6", "could not detect Swift"],
+])("checks the compiler version before starting the build (%s)", (banner, rejection) => {
+  const result = Bun.spawnSync(["/usr/bin/ruby", "-e", formulaProbe, join(repo, "Formula/harness-gauge.rb"), banner]);
+  expect(result.exitCode).toBe(rejection ? 1 : 0);
+  if (rejection) {
+    expect(result.stdout.toString()).toBe("");
+    expect(result.stderr.toString()).toContain(`Harness Gauge requires Swift 6.2 or newer (${rejection}).`);
+    expect(result.stderr.toString()).toContain("Command Line Tools 26");
+  } else {
+    expect(result.stdout.toString()).toBe("build setup reached\n");
+  }
+});
+
 function run(command: string[], options?: { cwd?: string; env?: Record<string, string> }): string {
   const result = Bun.spawnSync(command, options);
   if (result.exitCode !== 0) throw new Error(`${command[0]} exited with ${result.exitCode}\n${result.stderr.toString()}`);

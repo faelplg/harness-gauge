@@ -11,6 +11,17 @@ class HarnessGauge < Formula
   depends_on macos: :sequoia
 
   def install
+    require "rubygems/version"
+
+    swift_version = Utils.popen_read("swift", "--version")[/\bSwift version (\d+\.\d+(?:\.\d+)?)/i, 1]
+    if !swift_version || Gem::Version.new(swift_version) < Gem::Version.new("6.2")
+      detected = swift_version ? "found Swift #{swift_version}" : "could not detect Swift"
+      odie <<~EOS
+        Harness Gauge requires Swift 6.2 or newer (#{detected}).
+        Install or select Xcode 26 or Command Line Tools 26 or newer.
+      EOS
+    end
+
     # Homebrew already sandboxes the build, and SwiftPM cannot nest its sandbox.
     ENV["CLANG_MODULE_CACHE_PATH"] = (buildpath/"swift-module-cache").to_s
     ENV["SWIFTPM_MODULECACHE_OVERRIDE"] = ENV.fetch("CLANG_MODULE_CACHE_PATH")
