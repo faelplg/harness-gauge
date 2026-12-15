@@ -11,7 +11,7 @@ struct RenderTests {
     private func render(_ view: some View, scale: CGFloat = 2) throws -> Bitmap {
         let renderer = ImageRenderer(content: view)
         renderer.scale = scale
-        return try Bitmap(try require(renderer.cgImage))
+        return try Bitmap(try #require(renderer.cgImage))
     }
 
     /// CDO rule 1: the % is painted in the bar foreground, never the state colour.
