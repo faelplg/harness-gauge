@@ -17,7 +17,8 @@ struct PaceTests {
     }
 
     private func row(_ window: [String: Any]) throws -> LimitRowModel {
-        try #require(PanelText.rows(try claude([window])[0], now: now).first)
+        let tools = try claude([window])
+        return try #require(PanelText.rows(tools[0], now: now).first)
     }
 
     // MARK: AC-G3
