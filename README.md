@@ -1,18 +1,18 @@
 # Quota Pill
 
-A floating macOS pill that shows how much of your Claude Code and Codex quotas you have used.
+A macOS menu bar item that shows how much of your Claude Code and Codex quotas you have used.
 
-The pill has one row per harness, `CC` for Claude Code and `CX` for Codex. Each row shows a state glyph, the fullest window in whole %, and the age of the data, such as `CC ✓ 62% · 3m ago` (`just now` under a minute). `✓` is OK, `▲` is a warning from 80%, `■` is critical from 95%, and `○` is stale or unknown: `○ stale · 3d ago` for a reading older than an hour (checked again as the pill sits on screen), `○ age unknown` for a reading without a timestamp, `○ –` when the source is unavailable, and `○ !` when an error occurred. The glyph on the left is the worst state across the rows. Text sits on an opaque dark backing inside the glass rim, so it stays legible over any wallpaper and with Reduce Transparency. When a threshold is crossed, macOS shows one notification per threshold in each reset cycle, titled with the state glyph and harness (`▲ Claude Code`), with a body such as `Claude Code at 82% · resets in 2h 10m`.
+The item shows each tool's vendor logo, a state glyph and the 5-hour limit in whole %, always Claude Code first, then Codex. A Codex account without a 5-hour limit shows its weekly limit in the same place. The glyph shape carries the state: a circle with a check lasts until reset, a triangle with `!` runs out before reset, and a square with `×` means the limit is reached. The state comes from the pace of recent readings: a least-squares line over the last hour (5-hour limit) or day (weekly limit), projected to the reset. With fewer than 3 readings or under 15 minutes of data it follows the plain % instead (attention from 80%). A change between lasting and running out waits for a second reading that agrees, while 100% shows at once. Each panel row says why, for example "At this pace it runs out in ~1h 17m · resets in 2h 10m", and its meter shows the projection up to the track end, with an end mark when it passes 100%. Data states use a neutral colour: a dashed clock for old data and a diamond with `!` for an error, each with `–` instead of a %; three dots while loading, with no `–`; and a gauge outline with `–` when one tool has no usage. When neither tool has usage, the item is a single gauge outline with no `–`. A limit without a reset time says "reset time unknown" in the panel. When a threshold is crossed, macOS shows one notification per threshold in each reset cycle, titled with the state glyph and harness (`▲ Claude Code`), with a body such as `Claude Code at 82% · resets in 2h 10m`.
 
-Claude Code and Codex readings become stale at one hour. Their row shows `○ stale` and the age (for example, `○ stale · 2d ago`) instead of a percentage, and the expanded panel keeps the recorded percentages and the time they were measured. Stale readings still trigger alerts because usage can only rise until the window resets.
+Claude Code and Codex readings are old after more than 30 minutes without a new one, checked again as time passes. The item then shows the old-data glyph and `–`, and the panel keeps the last percentages with their age, marked as not current. Old readings still trigger alerts because usage can only rise until the window resets.
 
-The pill stays visible over full-screen apps. Hover over it to see usage details. Click a section to open that service's usage page. You can drag the pill, and its position is saved. The ↻ in the footer refreshes all sources, while the ↻ shown when hovering over a section refreshes only that harness. For Codex and Claude Code, this rereads local usage data. New measurements appear after the respective tool records them. Right-click offers "Refresh now" and "Quit".
+Click the item, or activate it from the keyboard or VoiceOver, to open the panel: the 5-hour and weekly limits of each tool with a meter, the % used and the time to reset. Esc or a second click closes it. The ↻ in the panel rereads local usage data; new measurements appear after the respective tool records them. Right-click the item for "Refresh Now" and "Quit Harness Gauge". If the menu bar is full, macOS may hide the item; readings and notifications keep working.
 
-You only need the harnesses you actually use. A harness without recorded usage shows `○ –`.
+You only need the harnesses you actually use. A tool without recorded usage shows the gauge glyph.
 
 ## Requirements
 
-- macOS 15 or later. On macOS 26 the pill uses Liquid Glass; earlier versions get a blurred background.
+- macOS 15 or later.
 - [Bun](https://bun.sh).
 - Xcode 26 or its Command Line Tools (`xcode-select --install`), for Swift 6.2. Xcode 26 needs macOS 15.6 or later.
 
@@ -73,8 +73,8 @@ Claude Code mods are a documented interface. Codex usage comes from a local form
 
 | Harness | Source | Setup |
 | --- | --- | --- |
-| Codex | Latest `rate_limits` event in `~/.codex/sessions` (or `$CODEX_HOME`) | None. Updates only when you use Codex. Readings are stale after 1 hour. Windows whose reset has passed are shown as zero. |
-| Claude Code | Plan windows recorded by the [Claude Code plugin](#claude-code-plugin) | Install the plugin. Updates only when you use Claude Code, on a Pro or Max plan. Readings are stale after 1 hour. Windows whose reset has passed are shown as zero. |
+| Codex | Latest `rate_limits` event in `~/.codex/sessions` (or `$CODEX_HOME`) | None. Updates only when you use Codex. Readings are old after 30 minutes. Windows whose reset has passed are shown as zero. |
+| Claude Code | Plan windows recorded by the [Claude Code plugin](#claude-code-plugin) | Install the plugin. Updates only when you use Claude Code, on a Pro or Max plan. Readings are old after 30 minutes. Windows whose reset has passed are shown as zero. |
 
 The Copilot, Antigravity and Cursor adapters stay in `src/adapters/` but are not collected or shown in this version. They are planned to return in v1.1.
 
@@ -83,7 +83,7 @@ The Copilot, Antigravity and Cursor adapters stay in `src/adapters/` but are not
 Quota Pill has no server or telemetry. Its sources use the following local data and connections.
 
 - Codex and Claude Code usage is read from local files. The collector makes no network requests and reads no credentials.
-- Alert state and other caches are kept in `~/Library/Caches/quota-pill/` (or `$XDG_CACHE_HOME/quota-pill/`). The Claude Code snapshot always stays in `~/Library/Caches/quota-pill/`, because Claude Code and the pill's LaunchAgent do not share environment variables.
+- Alert state, the short reading history behind the pace (`history.json`, written only by full refreshes) and other caches are kept in `~/Library/Caches/quota-pill/` (or `$XDG_CACHE_HOME/quota-pill/`). The Claude Code snapshot always stays in `~/Library/Caches/quota-pill/`, because Claude Code and the pill's LaunchAgent do not share environment variables.
 
 ## Troubleshooting
 
@@ -96,14 +96,14 @@ Quota Pill has no server or telemetry. Its sources use the following local data 
 
 ```sh
 bun start           # JSON report without alerts (accepts --only <harness>)
-bun run captures /tmp/qp-captures   # renders the pill in each state from fixtures to PNG, with contrast numbers
+bun run captures /tmp/qp-captures   # renders the menu bar item and panel from fixtures to PNG, with contrast, shape and width tables
 bun run pill        # builds and runs the pill once in the foreground
 bun test
 bun run typecheck
 swift test --package-path app   # pill tests; needs Xcode (Command Line Tools alone do not find Swift Testing)
 ```
 
-`src/adapters/` contains one file per harness, and all adapters return the same shape (`HarnessReport` in `src/types.ts`). `src/cli.ts` combines everything into JSON and triggers alerts, while `src/alerts.ts` stores notification state in the cache folder.
+`src/adapters/` contains one file per harness, and all adapters return the same shape (`HarnessReport` in `src/types.ts`). `src/cli.ts` combines everything into JSON and triggers alerts, while `src/alerts.ts` stores notification state in the cache folder. `src/history.ts` keeps the recent readings per window and `src/pace.ts` turns them into each window's `pace`.
 
 The Claude Code plugin lives in `plugins/quota-pill/`, and the repository root is its marketplace. Its tests run with Claude Code's own test kit:
 
@@ -114,7 +114,7 @@ cd plugins/quota-pill && claude plugin test
 
 To try a change in a session without installing it, run `claude --plugin-dir plugins/quota-pill`.
 
-The pill is a SwiftUI app in `app/`. It runs `bun src/cli.ts` every two minutes and when the Mac wakes. After changing Swift code, run `bun run install-pill` again to rebuild and restart it.
+The menu bar app is in `app/` (an AppKit status item with a SwiftUI panel). It runs `bun src/cli.ts` every two minutes and when the Mac wakes. After changing Swift code, run `bun run install-pill` again to rebuild and restart it.
 
 The locally generated LaunchAgent contains absolute paths to your checkout. Do not commit it, local caches, credentials, or build artifacts.
 
@@ -124,7 +124,7 @@ Issues and pull requests are welcome. Run `bun test` and `bun run typecheck` bef
 
 ## Disclaimer
 
-Quota Pill is an independent project and is not affiliated with or endorsed by GitHub, OpenAI, Anthropic, Google, or Cursor. Product names belong to their owners.
+Quota Pill is an independent project and is not affiliated with or endorsed by GitHub, OpenAI, Anthropic, Google, or Cursor. Product names belong to their owners. The Claude and OpenAI marks in `app/Logos/` come from [Simple Icons](https://simpleicons.org) (Claude from 16.41.0, OpenAI from 15.22.0) under CC0-1.0, and only identify the service whose usage is shown.
 
 ## License
 

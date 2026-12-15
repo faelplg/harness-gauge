@@ -19,10 +19,11 @@ struct QuotaStoreTests {
         await store.refresh()?.value
         #expect(store.reports.isEmpty)
         #expect(store.failure == "Collector failed")
-        let rows = Gauge.rows(reports: store.reports, now: .now, failure: store.failure)
-        #expect(rows.map(\.text) == ["!", "!"])
-        #expect(Gauge.summary(rows) == .stale)
+        let segments = Bar.segments(Status.tools(reports: store.reports, now: .now, failure: store.failure))
+        #expect(segments.map(\.glyph) == [.error, .error])
+        #expect(segments.allSatisfy { !($0.text ?? "").contains("%") })
         #expect(store.lastUpdated == nil)
+        #expect(store.lastAttempt != nil)
 
         shouldFail = false
         await store.refresh()?.value
@@ -46,9 +47,8 @@ struct QuotaStoreTests {
         await store.refresh(harness: "claude")?.value
         let failed = try #require(store.reports.first(where: { $0.harness == "claude" }))
         #expect(failed.status == .error)
-        let rows = Gauge.rows(reports: store.reports, now: .now)
-        #expect(rows.map(\.text).first == "!")
-        #expect(rows.map(\.state).first == .stale)
+        let segments = Bar.segments(Status.tools(reports: store.reports, now: .now))
+        #expect(segments.first == BarSegment(tool: .claude, glyph: .error, text: "–"))
         #expect(failed.message == "Collector failed")
         #expect(store.reports.first(where: { $0.harness == "codex" })?.worstPct == 91)
 

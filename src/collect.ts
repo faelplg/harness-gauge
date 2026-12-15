@@ -1,5 +1,8 @@
 import { claude } from "./adapters/claude.ts";
 import { codex } from "./adapters/codex.ts";
+import { updateHistoryFile } from "./history.ts";
+import { attachPace, recordReadings } from "./pace.ts";
+import { formatAge } from "./state.ts";
 import { UnavailableError, type Adapter, type CollectOptions, type HarnessId, type HarnessReport } from "./types.ts";
 
 /**
@@ -10,7 +13,13 @@ import { UnavailableError, type Adapter, type CollectOptions, type HarnessId, ty
 export const adapters: Adapter[] = [claude, codex];
 
 const TIMEOUT_MS = 12_000;
-const STALE_AFTER_HOURS = 1;
+/** A reading counts as old after more than 30 minutes without a new one. Mirrored by Status.staleAfter in the app. */
+export const STALE_AFTER_MINUTES = 30;
+
+/** Whether a reading of this age is old: more than STALE_AFTER_MINUTES, so exactly 30 minutes is still current. */
+export function isStale(ageMs: number): boolean {
+  return ageMs > STALE_AFTER_MINUTES * 60_000;
+}
 
 async function run(adapter: Adapter, now: Date, options: CollectOptions): Promise<HarnessReport> {
   const base = { harness: adapter.harness, name: adapter.name, short: adapter.short };
@@ -20,13 +29,12 @@ async function run(adapter: Adapter, now: Date, options: CollectOptions): Promis
     );
     const report = await Promise.race([adapter.collect(now, options), timeout]);
     if (report.status === "ok" && report.dataAsOf) {
-      const ageHours = (now.getTime() - report.dataAsOf.getTime()) / (60 * 60 * 1000);
-      if (!Number.isFinite(ageHours)) {
+      const ageMs = now.getTime() - report.dataAsOf.getTime();
+      if (!Number.isFinite(ageMs)) {
         throw new UnavailableError(`The recorded ${adapter.name} usage has an invalid timestamp.`);
       }
-      if (ageHours >= STALE_AFTER_HOURS) {
-        const staleAge = ageHours < 24 ? `${Math.floor(ageHours)}h` : `${Math.floor(ageHours / 24)}d`;
-        return { ...base, ...report, status: "stale", staleAge };
+      if (isStale(ageMs)) {
+        return { ...base, ...report, status: "stale", staleAge: formatAge(ageMs) };
       }
     }
     return { ...base, ...report };
@@ -47,4 +55,25 @@ export function collectAll(
 ): Promise<HarnessReport[]> {
   const selected = only ? adapters.filter((a) => only.includes(a.harness)) : adapters;
   return Promise.all(selected.map((a) => run(a, now, options)));
+}
+
+/**
+ * Collects, adds the readings to the history and attaches each window's pace.
+ * A partial run (only) reads the history and adds its reading in memory, but
+ * only a full run writes it. If the history cannot be read or written, the
+ * forecast uses what this run has in memory and the collection goes on.
+ */
+export async function collectWithPace(
+  now = new Date(),
+  options: CollectOptions & { only?: HarnessId[]; historyPath?: string; onHistoryError?: (error: unknown) => void } = {},
+  collect: typeof collectAll = collectAll,
+): Promise<HarnessReport[]> {
+  const { historyPath, onHistoryError, ...rest } = options;
+  const reports = await collect(now, rest);
+  const history = await updateHistoryFile((saved) => recordReadings(saved, reports, now), {
+    partial: rest.only !== undefined,
+    path: historyPath,
+    onError: onHistoryError,
+  });
+  return attachPace(reports, history, now);
 }

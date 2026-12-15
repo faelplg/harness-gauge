@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { deliverAlerts, loadState, saveState, withAlertLock } from "./alerts.ts";
-import { adapters, collectAll } from "./collect.ts";
+import { adapters, collectWithPace } from "./collect.ts";
 import type { HarnessId } from "./types.ts";
 
 const HARNESSES = adapters.map((a) => a.harness);
@@ -13,7 +13,11 @@ const USAGE = `Usage: bun src/cli.ts [--only <harness>] [--force] [--no-alerts]
   --only <harness>  Queries only this harness (${HARNESSES.join(", ")}); can be repeated.
                     A partial refresh sends no notifications, like --no-alerts
   --force           Accepted for compatibility. Currently has no effect.
-  --no-alerts       Sends no notifications and does not change alert state`;
+  --no-alerts       Sends no notifications and does not change alert state
+
+  Each full run also adds its readings to a short history (the last hour for
+  5-hour limits, the last day for weekly ones) that the pace forecast uses.
+  A partial refresh reads it but does not write it.`;
 
 async function main(argv: string[]): Promise<number> {
   let values;
@@ -37,7 +41,11 @@ async function main(argv: string[]): Promise<number> {
   }
 
   const now = new Date();
-  const reports = await collectAll(now, { only, force: values.force });
+  const reports = await collectWithPace(now, {
+    only, force: values.force,
+    // The report still prints: the pace then rests on this run's readings alone.
+    onHistoryError: (error) => console.error(`quota-pill: reading history not saved: ${error instanceof Error ? error.message : String(error)}`),
+  });
 
   // Only a full refresh evaluates alerts; a partial one would race it over the state.
   if (!values["no-alerts"] && !only) {

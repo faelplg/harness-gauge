@@ -6,7 +6,8 @@ import { snapshotPath } from "../plugins/quota-pill/hooks/snapshot.ts";
 import { Database } from "bun:sqlite";
 import { parseAntigravity } from "../src/adapters/antigravity.ts";
 import { parseClaude } from "../src/adapters/claude.ts";
-import { findLatestSnapshot, parseCodex } from "../src/adapters/codex.ts";
+import { findLatestSnapshot, parseCodex, windowMinutes } from "../src/adapters/codex.ts";
+import { isStale, STALE_AFTER_MINUTES } from "../src/collect.ts";
 import { billingFailureMessage, parseCopilot } from "../src/adapters/copilot.ts";
 import {
   normalizeAccessToken,
@@ -34,6 +35,17 @@ async function collectSnapshot(home: string, harness: HarnessId): Promise<Harnes
   return report!;
 }
 
+describe("freshness", () => {
+  test("a reading is old only after more than 30 minutes", () => {
+    expect(STALE_AFTER_MINUTES).toBe(30);
+    expect(isStale(29 * 60_000)).toBe(false);
+    expect(isStale(30 * 60_000)).toBe(false);
+    expect(isStale(30 * 60_000 + 1)).toBe(true);
+    expect(isStale(30.5 * 60_000)).toBe(true);
+    expect(isStale(31 * 60_000)).toBe(true);
+  });
+});
+
 describe("claude", () => {
   test("marks a three-day-old snapshot stale even before the window resets", async () => {
     const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
@@ -58,9 +70,9 @@ describe("claude", () => {
   });
 
   test.each([
-    [59, "ok"],
-    [60, "stale"],
-  ] as const)("reports a %i-minute-old snapshot as %s", async (ageMinutes, status) => {
+    [29, "ok", undefined],
+    [31, "stale", "31m"],
+  ] as const)("reports a %i-minute-old snapshot as %s (old after more than 30 minutes)", async (ageMinutes, status, staleAge) => {
     const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
     try {
       const time = Date.now();
@@ -68,7 +80,9 @@ describe("claude", () => {
         capturedAt: new Date(time - ageMinutes * 60_000),
         rateLimits: [{ kind: "seven_day", percentUsed: 91, resetsAt: new Date(time + 24 * HOUR_MS) }],
       }));
-      expect((await collectSnapshot(home, "claude")).status).toBe(status);
+      const report = await collectSnapshot(home, "claude");
+      expect(report.status).toBe(status);
+      expect(report.staleAge).toBe(staleAge);
     } finally {
       await rm(home, { recursive: true, force: true });
     }
@@ -104,9 +118,9 @@ describe("claude", () => {
       },
       now,
     );
-    expect(windows.map((w) => [w.id, w.label, w.usedPct, w.resetsAt !== undefined])).toEqual([
-      ["five_hour", "5h", 0, false],
-      ["seven_day", "Week", 17, true],
+    expect(windows.map((w) => [w.id, w.label, w.usedPct, w.resetsAt !== undefined, w.windowMinutes])).toEqual([
+      ["five_hour", "5h", 0, false, 300],
+      ["seven_day", "Week", 17, true, 10080],
     ]);
     expect(dataAsOf).toEqual(new Date("2026-10-10T01:00:00Z"));
   });
@@ -122,9 +136,9 @@ describe("claude", () => {
       },
       now,
     );
-    expect(windows.map((w) => [w.label, w.usedPct])).toEqual([
-      ["Spend limit", 100],
-      ["future_window", 5],
+    expect(windows.map((w) => [w.label, w.usedPct, w.windowMinutes])).toEqual([
+      ["Spend limit", 100, undefined],
+      ["future_window", 5, undefined],
     ]);
   });
 
@@ -440,7 +454,76 @@ describe("codex", () => {
       },
       now,
     );
-    expect(windows.map((w) => [w.label, w.usedPct])).toEqual([["5h", 0], ["Week", 40]]);
+    expect(windows.map((w) => [w.label, w.usedPct, w.windowMinutes])).toEqual([["5h", 0, 300], ["Week", 40, 10080]]);
+  });
+
+  test("reports each window's length, so a weekly-only account is told apart by duration, not position", () => {
+    const { windows } = parseCodex(
+      {
+        timestamp: now,
+        rateLimits: { primary: { used_percent: 22, window_minutes: 10080 }, secondary: null },
+      },
+      now,
+    );
+    expect(windows.map((w) => [w.id, w.windowMinutes])).toEqual([["primary", 10080]]);
+    const unknown = parseCodex({ timestamp: now, rateLimits: { primary: { used_percent: 5 } } }, now);
+    expect(unknown.windows[0]?.windowMinutes).toBeUndefined();
+  });
+
+  test.each([
+    [300, 300], [10080, 10080], [300.5, undefined], [0, undefined], [-300, undefined],
+    [Number.NaN, undefined], [Infinity, undefined], ["300", undefined], [null, undefined], [undefined, undefined],
+  ] as const)("keeps window_minutes %p only as a positive whole number", (raw, expected) => {
+    expect(windowMinutes(raw)).toBe(expected);
+    const { windows } = parseCodex({ timestamp: now, rateLimits: { primary: { used_percent: 5, window_minutes: raw as never } } }, now);
+    expect(windows[0]?.windowMinutes).toBe(expected);
+  });
+
+  test("a malformed Codex window length leaves the Claude Code reading intact in the JSON", async () => {
+    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    try {
+      const time = Date.now();
+      await Bun.write(snapshotPath(home), JSON.stringify({
+        capturedAt: new Date(time - 60_000),
+        rateLimits: [{ kind: "five_hour", percentUsed: 45, resetsAt: new Date(time + 2 * HOUR_MS) }],
+      }));
+      await Bun.write(join(home, ".codex", "sessions", "session.jsonl"), event(new Date(time - 60_000).toISOString(), {
+        primary: { used_percent: 12, window_minutes: 300.5, resets_at: Math.floor((time + HOUR_MS) / 1000) },
+      }) + "\n");
+      const child = Bun.spawn([process.execPath, "src/cli.ts", "--no-alerts"], {
+        cwd: join(import.meta.dir, ".."),
+        env: { ...Bun.env, HOME: home, CODEX_HOME: join(home, ".codex"), XDG_CACHE_HOME: join(home, "cache") },
+        stdout: "pipe",
+      });
+      const reports = JSON.parse(await new Response(child.stdout).text()) as HarnessReport[];
+      expect(await child.exited).toBe(0);
+      expect(reports.map((r) => [r.harness, r.status, r.windows.map((w) => [w.usedPct, w.windowMinutes ?? null])])).toEqual([
+        ["claude", "ok", [[45, 300]]],
+        ["codex", "ok", [[12, null]]],
+      ]);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  test.each([
+    [29, "ok", undefined],
+    [31, "stale", "31m"],
+  ] as const)("reports a %i-minute-old session as %s (old after more than 30 minutes)", async (ageMinutes, status, staleAge) => {
+    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    try {
+      const time = Date.now();
+      const timestamp = new Date(time - ageMinutes * 60_000);
+      const path = join(home, ".codex", "sessions", "session.jsonl");
+      await Bun.write(path, event(timestamp.toISOString(), {
+        primary: { used_percent: 12, window_minutes: 300, resets_at: Math.floor((time + HOUR_MS) / 1000) },
+      }) + "\n");
+      const report = await collectSnapshot(home, "codex");
+      expect(report.status).toBe(status);
+      expect(report.staleAge).toBe(staleAge);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
   });
 });
 

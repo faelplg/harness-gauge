@@ -1,13 +1,19 @@
 import { homedir } from "node:os";
 import { snapshotPath, type RateLimitSnapshot } from "../../plugins/quota-pill/hooks/snapshot.ts";
 import { readJson } from "../cache.ts";
-import { clampPct, UnavailableError, type Adapter, type QuotaWindow } from "../types.ts";
+import { clampPct, pctInRange, UnavailableError, type Adapter, type QuotaWindow } from "../types.ts";
 
 /** Known windows, in display order. Unknown kinds follow, labeled as reported. */
 const LABELS: Record<string, string> = {
   five_hour: "5h",
   seven_day: "Week",
   spend_limit: "Spend limit",
+};
+
+/** Window lengths in minutes, so the app can tell the 5-hour and weekly limits apart by duration. */
+const MINUTES: Record<string, number> = {
+  five_hour: 300,
+  seven_day: 10080,
 };
 
 const ORDER = Object.keys(LABELS);
@@ -29,7 +35,9 @@ export function parseClaude(snapshot: RateLimitSnapshot, now: Date) {
       return {
         id: limit.kind,
         label: LABELS[limit.kind] ?? limit.kind,
+        windowMinutes: MINUTES[limit.kind],
         usedPct: expired ? 0 : clampPct(limit.percentUsed),
+        pctOutOfRange: !expired && !pctInRange(limit.percentUsed) ? true : undefined,
         resetsAt: expired ? undefined : resetsAt,
         detail: expired ? "reset since last use" : undefined,
       };

@@ -1,11 +1,11 @@
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { clampPct, UnavailableError, type Adapter, type QuotaWindow } from "../types.ts";
+import { clampPct, pctInRange, UnavailableError, type Adapter, type QuotaWindow } from "../types.ts";
 
 interface RawWindow {
   used_percent?: unknown;
-  window_minutes?: number;
+  window_minutes?: unknown;
   resets_at?: number;
 }
 
@@ -20,12 +20,18 @@ export interface CodexSnapshot {
   rateLimits: RateLimits;
 }
 
-export function windowLabel(minutes: number | undefined): string {
+export function windowLabel(value: unknown): string {
+  const minutes = windowMinutes(value);
   if (!minutes) return "Window";
   if (minutes === 10080) return "Week";
   if (minutes % 1440 === 0) return `${minutes / 1440}d`;
   if (minutes % 60 === 0) return `${minutes / 60}h`;
   return `${minutes}min`;
+}
+
+/** The window length only when it is a positive whole number of minutes; anything else is omitted. */
+export function windowMinutes(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
 }
 
 /** Returns the last token_count event that carries rate limits, scanning from the end. */
@@ -65,7 +71,9 @@ export function parseCodex(snapshot: CodexSnapshot, now: Date) {
     windows.push({
       id,
       label: windowLabel(raw.window_minutes),
+      windowMinutes: windowMinutes(raw.window_minutes),
       usedPct: expired ? 0 : clampPct(usedPct),
+      pctOutOfRange: !expired && !pctInRange(usedPct) ? true : undefined,
       resetsAt: expired ? undefined : resetsAt,
       detail: expired ? "reset since last use" : undefined,
     });

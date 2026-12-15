@@ -35,3 +35,26 @@ enum GlyphCheck {
         return union == 0 ? 0 : 1 - Double(both) / Double(union)
     }
 }
+
+import SwiftUI
+
+extension GlyphCheck {
+    /// Each glyph drawn alone at 14 pt, as a mask of its opaque pixels. Knocked-out
+    /// inner marks are clear, so the mask holds the silhouette and the mark.
+    @MainActor static func renderedMasks(_ kinds: [GlyphKind] = GlyphKind.allCases, scale: CGFloat = 4) -> [[Bool]] {
+        kinds.map { kind in
+            let renderer = ImageRenderer(content: GlyphView(kind: kind, color: .black))
+            renderer.scale = scale
+            guard let image = renderer.cgImage else { return [] }
+            let (width, height) = (image.width, image.height)
+            var bytes = [UInt8](repeating: 0, count: width * height * 4)
+            bytes.withUnsafeMutableBytes { buffer in
+                CGContext(
+                    data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                )?.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            }
+            return stride(from: 3, to: bytes.count, by: 4).map { bytes[$0] > 127 }
+        }
+    }
+}

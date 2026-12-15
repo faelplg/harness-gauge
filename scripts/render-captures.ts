@@ -1,9 +1,12 @@
-// Renders the AC18 pill captures from fixture readings, never from real usage data.
+// Renders the Harness Gauge captures (AC-G18) from fictional fixture readings, never from real usage data.
+// Each fixture's pace comes from the real src/history.ts and src/pace.ts, fed the prototype's reading histories.
 // Usage: bun scripts/render-captures.ts <out-dir> [--scratch-path <swift build dir>]
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { formatAlert } from "../src/alerts.ts";
+import type { History } from "../src/history.ts";
+import { attachPace, recordReadings } from "../src/pace.ts";
 import type { HarnessReport } from "../src/types.ts";
 
 const { values, positionals } = parseArgs({
@@ -22,23 +25,82 @@ const now = new Date("2026-12-14T12:00:00Z");
 const minutesAgo = (m: number) => new Date(now.getTime() - m * 60_000);
 const inMinutes = (m: number) => new Date(now.getTime() + m * 60_000);
 
-const claude = (usedPct: number, over: Partial<HarnessReport> = {}): HarnessReport => ({
-  harness: "claude", name: "Claude Code", short: "CC", status: "ok",
-  windows: [{ id: "five_hour", label: "5h", usedPct, resetsAt: inMinutes(130) }],
-  dataAsOf: minutesAgo(3), ...over,
-});
-const codex = (usedPct: number, over: Partial<HarnessReport> = {}): HarnessReport => ({
-  harness: "codex", name: "Codex", short: "CX", status: "ok",
-  windows: [{ id: "primary", label: "5h", usedPct, resetsAt: inMinutes(200) }],
-  dataAsOf: minutesAgo(1), ...over,
-});
+type Window = HarnessReport["windows"][number];
+type Points = Array<[minutes: number, pct: number]>;
+/** A window and its recent readings ([minutes from now, %], oldest first), told apart by its length in minutes. */
+interface Hist { id: string; minutes: number; resetIn: number; points: Points }
+const fiveHour = (id: string, resetIn: number, points: Points): Hist => ({ id, minutes: 300, resetIn, points });
+const weekly = (id: string, resetIn: number, points: Points): Hist => ({ id, minutes: 10080, resetIn, points });
+
+const window = (h: Hist, pct: number): Window =>
+  ({ id: h.id, label: h.minutes === 300 ? "5h" : "Week", windowMinutes: h.minutes, usedPct: pct, resetsAt: inMinutes(h.resetIn) });
+const base = (harness: "claude" | "codex"): Omit<HarnessReport, "windows"> =>
+  harness === "claude"
+    ? { harness, name: "Claude Code", short: "CC", status: "ok" }
+    : { harness, name: "Codex", short: "CX", status: "ok" };
+
+/**
+ * A current report whose pace comes from the real collector path: every
+ * earlier reading goes through recordReadings in time order, then attachPace
+ * runs on the latest one, exactly as full runs of src/cli.ts would.
+ */
+function paced(harness: "claude" | "codex", windows: Hist[]): HarnessReport {
+  const times = [...new Set(windows.flatMap((w) => w.points.map(([m]) => m)))].sort((a, b) => a - b);
+  let history: History = {};
+  let report: HarnessReport | undefined;
+  for (const m of times) {
+    const at = minutesAgo(-m);
+    report = {
+      ...base(harness), dataAsOf: at,
+      windows: windows.flatMap((w) => w.points.filter(([t]) => t === m).map(([, pct]) => window(w, pct))),
+    };
+    history = recordReadings(history, [report], at);
+  }
+  const latest = minutesAgo(-times.at(-1)!);
+  const current: HarnessReport = { ...base(harness), dataAsOf: latest, windows: windows.map((w) => window(w, w.points.at(-1)![1])) };
+  return attachPace([current], history, now)[0]!;
+}
+
+// The prototype's fictional fixtures (ux-prototypes harness-gauge-v2/index.html), with their reading histories.
+const claudeOK = paced("claude", [fiveHour("five_hour", 190, [[-40, 22], [-30, 24], [-20, 26], [-10, 28], [-1, 30]]), weekly("seven_day", 3120, [[-1200, 33], [-800, 34], [-400, 35], [-1, 36]])]);
+const codexOK = paced("codex", [fiveHour("primary", 260, [[-45, 10], [-30, 12], [-15, 14], [-2, 16]]), weekly("secondary", 7320, [[-1300, 18], [-600, 20], [-2, 22]])]);
+const plain = (harness: "claude" | "codex", windows: Window[], over: Partial<HarnessReport>): HarnessReport =>
+  ({ ...base(harness), windows, ...over });
 
 const scenarios = [
-  { name: "ok", reports: [claude(62), codex(41)] },
-  { name: "warn", reports: [claude(82), codex(41)] },
-  { name: "critical", reports: [claude(62), codex(96, { dataAsOf: minutesAgo(2) })] },
-  { name: "stale", reports: [claude(91, { status: "stale", dataAsOf: minutesAgo(3 * 24 * 60), staleAge: "3d" }), codex(41)] },
-];
+  { name: "all-ok", reports: [claudeOK, codexOK] },
+  { name: "pace-attention", reports: [paced("claude", [fiveHour("five_hour", 130, [[-40, 17.4], [-30, 24.3], [-20, 31.2], [-10, 38.1], [-1, 45]]), weekly("seven_day", 3120, [[-1200, 46], [-800, 48], [-400, 50], [-1, 52]])]), codexOK] },
+  { name: "codex-done", reports: [claudeOK, paced("codex", [fiveHour("primary", 65, [[-40, 88], [-30, 93], [-20, 97], [-10, 100], [-1, 100]]), weekly("secondary", 7320, [[-1300, 55], [-600, 58], [-1, 61]])])] },
+  { name: "weekly-attention", reports: [paced("claude", [fiveHour("five_hour", 200, [[-40, 22], [-30, 24], [-20, 26], [-10, 28], [-1, 30]]), weekly("seven_day", 3120, [[-1200, 60], [-900, 64.5], [-600, 69], [-300, 73.5], [-1, 78]])]), codexOK] },
+  { name: "codex-weekly-only", reports: [claudeOK, paced("codex", [weekly("primary", 7320, [[-1300, 18], [-600, 20], [-2, 22]])])] },
+  { name: "early-window", reports: [paced("claude", [fiveHour("five_hour", 296, [[-2, 3]]), weekly("seven_day", 3120, [[-1200, 33], [-800, 34], [-400, 35], [-2, 36]])]), paced("codex", [fiveHour("primary", 290, [[-9, 4], [-1, 6]]), weekly("secondary", 7320, [[-1300, 18], [-600, 20], [-1, 22]])])] },
+  { name: "hysteresis", reports: [paced("claude", [fiveHour("five_hour", 150, [[-50, 30], [-40, 31], [-30, 32], [-20, 33], [-10, 34], [-1, 58]]), weekly("seven_day", 3120, [[-1200, 33], [-800, 34], [-400, 35], [-1, 40]])]), codexOK] },
+  { name: "both-reached", reports: [paced("claude", [fiveHour("five_hour", 45, [[-30, 90], [-20, 96], [-10, 100], [-1, 100]]), weekly("seven_day", 3120, [[-1200, 62], [-600, 66], [-1, 70]])]), paced("codex", [fiveHour("primary", 65, [[-40, 88], [-30, 93], [-20, 97], [-10, 100], [-1, 100]]), weekly("secondary", 7320, [[-1300, 55], [-600, 58], [-1, 61]])])] },
+  { name: "extremes", reports: [paced("claude", [fiveHour("five_hour", 299, [[-30, 96], [-20, 99], [-10, 100], [-1, 100]]), weekly("seven_day", 8640, [[-1300, 97], [-600, 99], [-1, 100]])]), paced("codex", [fiveHour("primary", 300, [[-50, 0], [-25, 0], [-1, 0]]), weekly("secondary", 10020, [[-1300, 98], [-600, 98.5], [-1, 99]])])] },
+  { name: "over-100-input", reports: [paced("claude", [fiveHour("five_hour", 120, [[-30, 90], [-15, 101], [-1, 112.5]]), weekly("seven_day", 3000, [[-1200, 120], [-1, 140]])]), codexOK] },
+  { name: "stale", reports: [claudeOK, plain("codex", [window(fiveHour("primary", 0, []), 62), window(weekly("secondary", 3000, []), 44)], { status: "stale", dataAsOf: minutesAgo(3 * 24 * 60), staleAge: "3d" })] },
+  { name: "error", reports: [claudeOK, plain("codex", [], { status: "error", message: "Couldn't read the Codex session log." })], lastAttempt: minutesAgo(1) },
+  { name: "loading", reports: [], loading: true },
+  { name: "empty", reports: [
+    plain("claude", [], { status: "unavailable", message: "No Claude Code usage recorded yet. Install the quota-pill plugin in Claude Code and send a message." }),
+    plain("codex", [], { status: "unavailable", message: "No Codex session in the last 8 days. Use Codex once to record one." }),
+  ] },
+].map((s) => ({ lastUpdated: s.loading ? undefined : minutesAgo(1), ...s }));
+
+// The pace of every window, from src/pace.ts, before the app draws it.
+console.log("## Pace per window (src/pace.ts on the fixture histories)\n");
+console.log("| fixture | tool | window | % | state | basis | projected | runs out in | pending |");
+console.log("| --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+for (const s of scenarios) {
+  for (const r of s.reports) {
+    for (const w of r.windows) {
+      const p = w.pace;
+      const runsOut = p?.runsOutAt ? `${((p.runsOutAt.getTime() - now.getTime()) / 60_000).toFixed(2)} min` : "-";
+      console.log(`| ${s.name} | ${r.name} | ${w.windowMinutes === 300 ? "5-hour" : "weekly"} | ${w.usedPct} | ${p?.state ?? "(no pace)"} | ${p?.basis ?? "-"} | ${p?.projectedPct?.toFixed(1) ?? "-"} | ${runsOut} | ${p?.pending ?? "-"} |`);
+    }
+  }
+}
+console.log("");
 const notification = formatAlert("Claude Code", 82, inMinutes(130), now);
 
 await mkdir(outDir, { recursive: true });

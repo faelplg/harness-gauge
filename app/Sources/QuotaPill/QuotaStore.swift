@@ -6,6 +6,8 @@ final class QuotaStore {
     private(set) var reports: [HarnessReport] = []
     private(set) var lastUpdated: Date?
     private(set) var failure: String?
+    /// When the last full refresh finished, whether it worked or not.
+    private(set) var lastAttempt: Date?
     private(set) var isLoading = false
     private(set) var refreshing: Set<String> = []
 
@@ -30,6 +32,16 @@ final class QuotaStore {
         }
     }
 
+    /// Stops the refresh timer and the wake observer. Called when the app quits.
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+            self.wakeObserver = nil
+        }
+    }
+
     func isRefreshing(_ harness: String) -> Bool {
         isLoading || refreshing.contains(harness)
     }
@@ -40,7 +52,10 @@ final class QuotaStore {
         isLoading = true
         fullRefreshRevision += 1
         return Task {
-            defer { isLoading = false }
+            defer {
+                isLoading = false
+                lastAttempt = .now
+            }
             do {
                 reports = try await collect(nil, force)
                 lastUpdated = .now
@@ -74,7 +89,7 @@ final class QuotaStore {
                       let index = reports.firstIndex(where: { $0.harness == harness }) else { return }
                 let previous = reports[index]
                 reports[index] = HarnessReport(
-                    harness: previous.harness, name: previous.name, short: previous.short,
+                    harness: previous.harness, name: previous.name,
                     status: .error, plan: nil, windows: [], message: error.localizedDescription,
                     dataAsOf: nil, staleAge: nil
                 )

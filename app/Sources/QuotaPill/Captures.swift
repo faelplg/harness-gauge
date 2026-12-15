@@ -2,16 +2,20 @@
 import AppKit
 import SwiftUI
 
-/// Debug builds only: renders the pill in each state from fixture readings,
-/// without opening a window or touching the wallpaper or settings.
-///
-///     QuotaPill --render-captures <dir> --fixture <file>
-///
-/// `scripts/render-captures.ts` writes the fixture and runs this.
+/// Fixture readings for the captures and the --measure check. Fictional data
+/// only; `scripts/render-captures.ts` writes it.
 struct CaptureFixture: Decodable {
     struct Scenario: Decodable {
         let name: String
         let reports: [HarnessReport]
+        let loading: Bool?
+        let failure: String?
+        let lastUpdated: Date?
+        let lastAttempt: Date?
+
+        func tools(now: Date) -> [ToolStatus] {
+            Status.tools(reports: reports, now: now, failure: failure, lastAttempt: lastAttempt)
+        }
     }
 
     struct Notification: Decodable {
@@ -24,20 +28,25 @@ struct CaptureFixture: Decodable {
     let notification: Notification
 }
 
+/// Debug builds only: renders the menu bar item, the panel and the glyph
+/// sheets from fixture readings to PNG, and prints the contrast, shape and
+/// width tables. It opens no window, takes no screenshot of the desktop and
+/// changes no wallpaper or setting.
+///
+///     QuotaPill --render-captures <dir> --fixture <file>
 @MainActor
 enum Captures {
-    private struct Wallpaper {
-        let name: String
-        let rgb: RGB
-    }
-
-    private static let wallpapers = [
-        Wallpaper(name: "light", rgb: .white),
-        Wallpaper(name: "dark", rgb: .black),
-    ]
-
-    private static let margin: CGFloat = 16
     private static let scale: CGFloat = 2
+    /// The item captures, each mapped to the fixture that shows that state.
+    private static let barStates: [(state: String, scenario: String)] = [
+        ("lasts", "all-ok"), ("runs-out", "pace-attention"), ("reached", "codex-done"),
+        ("old", "stale"), ("error", "error"), ("loading", "loading"),
+    ]
+    private static let increaseContrastScenario = "pace-attention"
+    /// The panel-attention capture (AC-G18, AC-G21): pace attention with the end mark.
+    private static let attentionScenario = "pace-attention"
+    /// AC-G17 content width budget. CDO accepted 149 pt of content with monospaced digits on 2026-12-15.
+    private static let widthBudget: CGFloat = 149
 
     static func run(_ arguments: [String]) -> Int32 {
         guard let dirIndex = arguments.firstIndex(of: "--render-captures"), dirIndex + 1 < arguments.count,
@@ -52,116 +61,409 @@ enum Captures {
                 CaptureFixture.self, from: Data(contentsOf: URL(fileURLWithPath: arguments[fixtureIndex + 1]))
             )
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            return try render(fixture, to: dir)
+            var pass = true
+            pass = try renderBar(fixture, to: dir) && pass
+            pass = barColours() && pass
+            pass = try logos(to: dir) && pass
+            pass = try glyphSheets(to: dir) && pass
+            pass = try renderPanels(fixture, to: dir) && pass
+            pass = try attentionPanels(fixture, to: dir) && pass
+            let widthPass = widths(fixture)
+            strings(fixture)
+            try notification(fixture, to: dir)
+            print("\nAll gates but the width budget: \(pass ? "PASS" : "FAIL")")
+            print("Width budget (AC-G17, content width): \(widthPass ? "PASS" : "FAIL")")
+            print("Overall: \(pass && widthPass ? "PASS" : "FAIL")")
+            return pass && widthPass ? 0 : 1
         } catch {
             FileHandle.standardError.write(Data("\(error)\n".utf8))
             return 1
         }
     }
 
-    private static func render(_ fixture: CaptureFixture, to dir: URL) throws -> Int32 {
-        var allPass = true
-        print("Contrast: foreground colours are the constants the pill and its expanded panel draw")
-        print("(Palette.textColors and the state tints); the backing is sampled from the rendered pixels,")
-        print("with the computed value next to it. Liquid Glass itself is not drawn by ImageRenderer;")
-        print("the opaque backing sits over it, so Reduce Transparency shows the same backing.\n")
-        print("| capture | backing (sampled) | backing (computed) | text min | glyph min | pass |")
-        print("| --- | --- | --- | --- | --- | --- |")
-        var lightCaptures: [(state: String, bitmap: Bitmap)] = []
-        for scenario in fixture.scenarios {
-            let rows = Gauge.rows(reports: scenario.reports, now: fixture.now)
-            for wallpaper in wallpapers {
-                let view = PillSummary(rows: rows)
-                    .background(Backing())
-                    .environment(\.colorScheme, .dark)
-                    .padding(margin)
-                    .background(wallpaper.rgb.color)
-                let name = "pill-\(scenario.name)-\(wallpaper.name)"
-                let bitmap = try Bitmap(try write(view, to: dir.appendingPathComponent("\(name).png")))
-                if wallpaper.name == "light" { lightCaptures.append((scenario.name, bitmap)) }
+    // MARK: Menu bar item
 
-                let sampled = bitmap.rgb(at: backingPoint(in: bitmap))
-                let computed = Palette.backing.over(wallpaper.rgb, alpha: Palette.backingOpacity)
-                let glyphs = [Gauge.summary(rows).tint] + rows.map(\.state.tint)
-                let text = Palette.textColors.map { $0.rgb.contrast(with: sampled) }.min() ?? 0
-                let glyph = glyphs.map { $0.contrast(with: sampled) }.min() ?? 0
-                let pass = text >= 4.5 && glyph >= 3
-                allPass = allPass && pass
-                print("| \(name) | \(sampled.hex) | \(computed.hex) | \(fmt(text)):1 | \(fmt(glyph)):1 | \(pass ? "yes" : "NO") |")
+    /// Opacity of the simulated pressed-item highlight: the bar foreground over
+    /// the bar, as macOS draws a selected menu bar item.
+    private static let highlightAlpha = 0.18
+
+    private static func renderBar(_ fixture: CaptureFixture, to dir: URL) throws -> Bool {
+        print("## Menu bar item (AC-G11, AC-G12, AC-G18)\n")
+        print("Each item is BarView, the view the live item draws, rendered over a flat menu bar colour, in every theme")
+        print("(light, dark, each with Increase Contrast) and pressed (\"hl\": the bar foreground at \(Int(highlightAlpha * 100))% under the item,")
+        print("a simulation of the macOS highlight while the panel is open; the pressed item draws its glyph in the bar foreground).")
+        print("The item is rendered as the live one draws it: \(Int(BarView.fixtureHeight)) pt tall (the measured menu bar thickness; the live")
+        print("item uses NSStatusBar.system.thickness) and no padding, since the status item is exactly as wide as its image.")
+        print("All values are sampled from the rendered pixels, one row per segment (Claude Code, Codex, or the single empty glyph):")
+        print("bg: the bar behind the item. %: the strongest pixel of the % (or the dash) vs bg, need 4.5.")
+        print("logo: the strongest pixel of the logo box vs bg, need 3. glyph: the strongest pixel of the glyph box vs bg, need 3.")
+        print("A region with no foreground pixels FAILS (\"missing\"). Loading has no % by design.\n")
+        print("| capture | segment | bg | % | logo | glyph | pass |")
+        print("| --- | --- | --- | --- | --- | --- | --- |")
+        var pass = true
+        for (state, scenarioName) in barStates {
+            guard let scenario = fixture.scenarios.first(where: { $0.name == scenarioName }) else {
+                print("| \(state) | | missing fixture \(scenarioName) | | | | NO |")
+                pass = false
+                continue
+            }
+            let segments = Bar.segments(scenario.tools(now: fixture.now))
+            for theme in Theme.all {
+                for background in theme.barBackgrounds {
+                    for highlighted in [false, true] {
+                        let suffix = theme.increaseContrast ? "-increase-contrast" : ""
+                        let name = "item-\(state)-\(theme.appearance.rawValue)\(suffix)-\(background.hex.dropFirst().lowercased())"
+                            + (highlighted ? "-hl" : "")
+                        let behind = highlighted ? theme.barForeground.rgb.over(background, alpha: highlightAlpha) : background
+                        // The item as drawn: fixture bar height, no padding (the item is its content).
+                        let view = BarView(segments: segments, theme: theme, highlighted: highlighted)
+                            .background(behind.color)
+                        let bitmap = try Bitmap(try write(view, to: dir.appendingPathComponent("\(name).png")))
+                        let bg = bitmap.rgb(at: (1, 1))
+                        // Each segment on its own: the state under test is often on the Codex segment.
+                        var x: CGFloat = 0
+                        for segment in segments {
+                            let width = BarRenderer.width([segment], theme: theme, scale: scale)
+                            defer { x += width + BarView.segmentGap }
+                            let region = { (start: CGFloat, length: CGFloat) -> Double? in
+                                bitmap.crop(x: Int((x + start) * scale), width: Int(length * scale))
+                                    .strongestContrast(against: bg, minimumPixels: 8)
+                            }
+                            let glyphStart: CGFloat = segment.tool == nil ? 0 : 16 + BarView.innerGap
+                            let textStart = glyphStart + 14 + BarView.innerGap
+                            func cell(_ value: Double?, need: Double, expected: Bool) -> (String, Bool) {
+                                guard expected else { return ("n/a", true) }
+                                guard let value else { return ("missing", false) }
+                                return (fmt(value), value >= need)
+                            }
+                            let (textCell, textOK) = cell(
+                                segment.text == nil ? nil : region(textStart, width - textStart), need: 4.5, expected: segment.text != nil)
+                            let (logoCell, logoOK) = cell(
+                                segment.tool == nil ? nil : region(0, 16), need: 3, expected: segment.tool != nil)
+                            let (glyphCell, glyphOK) = cell(region(glyphStart, 14), need: 3, expected: true)
+                            let ok = textOK && logoOK && glyphOK
+                            pass = pass && ok
+                            print("| \(name) | \(segment.tool?.name ?? "single") \(segment.glyph.rawValue) | \(bg.hex) | \(textCell) | \(logoCell) | \(glyphCell) | \(ok ? "yes" : "NO") |")
+                        }
+                    }
+                }
             }
         }
-        let rt = Palette.backing
-        let rtText = Palette.textColors.map { $0.rgb.contrast(with: rt) }.min() ?? 0
-        let rtGlyph = GaugeState.allCases.map { $0.tint.contrast(with: rt) }.min() ?? 0
-        print("| reduce transparency (all states, computed) | - | \(rt.hex) | \(fmt(rtText)):1 | \(fmt(rtGlyph)):1 | \(rtText >= 4.5 && rtGlyph >= 3 ? "yes" : "NO") |")
-        allPass = allPass && rtText >= 4.5 && rtGlyph >= 3
+        return pass
+    }
 
-        allPass = try simulate(lightCaptures, to: dir) && allPass
+    /// Glyph, logo and % colours against every AC-G11 bar background, from the constants.
+    private static func barColours() -> Bool {
+        print("\n## Item colours vs the six bar backgrounds (computed from the Theme constants)\n")
+        print("Glyph inner marks are knocked out, so they show the bar itself: inner mark vs fill = fill vs bar.")
+        print("The % and the logos use the bar foreground in every state (CDO rule 1).\n")
+        var pass = true
+        for theme in Theme.all {
+            let backgrounds = theme.barBackgrounds
+            print("| \(theme.name) | " + backgrounds.map(\.hex).joined(separator: " | ") + " | min | need |")
+            print("| --- |" + String(repeating: " --- |", count: backgrounds.count + 2))
+            var rows: [(String, [Double], Double)] = GlyphKind.allCases.map { kind in
+                ("glyph \(kind.rawValue) (inner mark vs fill)", backgrounds.map { theme.tint(kind).contrast(with: $0) }, 3)
+            }
+            rows.append(("% text and logo (bar foreground)", backgrounds.map { theme.barForeground.over($0).contrast(with: $0) }, 4.5))
+            for (name, ratios, need) in rows {
+                let min = ratios.min() ?? 0
+                pass = pass && min >= need
+                print("| \(name) | " + ratios.map(fmt).joined(separator: " | ") + " | \(fmt(min)) | \(fmt(need)) |")
+            }
+            print("")
+        }
+        return pass
+    }
 
+    /// AC-G22: logos are monochrome (neutral grey pixels) and reach 3:1 on every bar.
+    private static func logos(to dir: URL) throws -> Bool {
+        print("## Vendor logos in the bar (AC-G22, sampled from rendered pixels)\n")
+        print("core: the strongest logo pixel vs bg. spread: the largest channel difference in any logo pixel (0 = pure grey).\n")
+        print("| theme | bg | Claude core | OpenAI core | spread max | box | pass |")
+        print("| --- | --- | --- | --- | --- | --- | --- |")
+        var pass = true
+        for theme in Theme.all {
+            for background in theme.barBackgrounds {
+                var cores: [Double] = []
+                var spread = 0
+                for tool in Tool.allCases {
+                    let view = LogoView(tool: tool, color: theme.barForeground.color)
+                        .padding(2)
+                        .background(background.color)
+                    let bitmap = try Bitmap(try image(view))
+                    let bg = bitmap.rgb(at: (0, 0))
+                    cores.append(bitmap.strongestContrast(against: bg) { _ in true } ?? 0)
+                    spread = max(spread, bitmap.maxSpread(differingFrom: bg))
+                }
+                let ok = (cores.min() ?? 0) >= 3 && spread <= 3
+                pass = pass && ok
+                print("| \(theme.name) | \(background.hex) | \(fmt(cores[0])) | \(fmt(cores[1])) | \(spread) | 16x16 pt | \(ok ? "yes" : "NO") |")
+            }
+        }
+        for appearance in Appearance.allCases {
+            let theme = Theme(appearance: appearance, increaseContrast: false)
+            let view = HStack(spacing: 8) {
+                ForEach(Tool.allCases) { LogoView(tool: $0, color: theme.barForeground.color) }
+            }
+            .padding(8)
+            .background(theme.barBackgrounds[1].color)
+            try write(view, to: dir.appendingPathComponent("logos-\(appearance.rawValue).png"))
+        }
+        return pass
+    }
+
+    // MARK: Glyphs and colour vision
+
+    /// AC-G13: the glyph set on light and dark bars, simulated for grayscale,
+    /// protan, deutan and tritan. Every glyph reaches 3:1 and every pair differs
+    /// in shape (1 - IoU >= 0.3), data-state glyphs included (CDO rule 2).
+    private static func glyphSheets(to dir: URL) throws -> Bool {
+        print("\n## Colour-vision sheet (AC-G13)\n")
+        print("Matrices: Machado, Oliveira and Fernandes (2009), severity 1.0, on linear sRGB; grayscale is WCAG luminance.")
+        print("glyph min (computed): each simulated state colour vs the simulated bar colour.")
+        print("glyph core (sampled): the strongest pixel of each glyph cell vs the bar, in the simulated capture.")
+        print("visible: fewest pixels in any glyph mask (>= \(GlyphCheck.minVisiblePixels)). shape: smallest pairwise 1 - IoU of the masks (>= \(GlyphCheck.minShapeDistance)), all \(GlyphKind.allCases.count) glyphs.\n")
+        print("| bar | simulation | glyph min (computed) | glyph core min (sampled) | visible | shape | pass |")
+        print("| --- | --- | --- | --- | --- | --- | --- |")
+        let cell: CGFloat = 24
+        let sheetScale: CGFloat = 4
+        var pass = true
+        for appearance in Appearance.allCases {
+            let theme = Theme(appearance: appearance, increaseContrast: false)
+            let bar = theme.barBackgrounds[1]
+            let sheet = HStack(spacing: 0) {
+                ForEach(GlyphKind.allCases, id: \.self) { kind in
+                    GlyphView(kind: kind, color: theme.tint(kind).color).frame(width: cell, height: cell)
+                }
+            }
+            .background(bar.color)
+            let renderer = ImageRenderer(content: sheet)
+            renderer.scale = sheetScale
+            guard let cgImage = renderer.cgImage else { throw CollectorError.failed("Could not render the glyph sheet.") }
+            let bitmap = try Bitmap(cgImage)
+            try write(cgImage, to: dir.appendingPathComponent("glyphs-\(appearance.rawValue).png"))
+            let cellPixels = Int(cell * sheetScale)
+            for vision in Vision.allCases {
+                let simulated = bitmap.map(vision.simulate)
+                try write(simulated, to: dir.appendingPathComponent("sim-\(vision.name)-glyphs-\(appearance.rawValue).png"))
+                let simulatedBar = vision.simulate(bar)
+                let computed = GlyphKind.allCases.map { vision.simulate(theme.tint($0)).contrast(with: simulatedBar) }.min() ?? 0
+                var masks: [[Bool]] = []
+                var cores: [Double] = []
+                for index in GlyphKind.allCases.indices {
+                    let crop = simulated.crop(x: index * cellPixels, width: cellPixels)
+                    let bg = crop.rgb(at: (0, 0))
+                    masks.append(crop.mask(differingFrom: bg))
+                    cores.append(crop.strongestContrast(against: bg) { _ in true } ?? 0)
+                }
+                let shapes = GlyphCheck.evaluate(masks)
+                let ok = computed >= 3 && (cores.min() ?? 0) >= 3 && shapes.pass
+                pass = pass && ok
+                print("| \(appearance.rawValue) \(bar.hex) | \(vision.name) | \(fmt(computed)) | \(fmt(cores.min() ?? 0)) | \(shapes.visibleMin) | \(fmt(shapes.distanceMin)) | \(ok ? "yes" : "NO") |")
+                if vision == .grayscale, masks.count >= 2 {
+                    // Self-check: two states with the same silhouette and mark must fail.
+                    let duplicated = [masks[0], masks[0]] + masks.dropFirst(2)
+                    let rejected = !GlyphCheck.evaluate(duplicated).pass
+                    pass = pass && rejected
+                    print("| \(appearance.rawValue) | self-check: one glyph drawn twice | - | - | - | \(fmt(GlyphCheck.evaluate(duplicated).distanceMin)) | \(rejected ? "fails as expected" : "NO, passed") |")
+                }
+            }
+        }
+        return pass
+    }
+
+    // MARK: Panel
+
+    private static func renderPanels(_ fixture: CaptureFixture, to dir: URL) throws -> Bool {
+        print("\n## Panel (AC-G11, AC-G12, AC-G18, AC-G20)\n")
+        print("Each panel is PanelContent, the view the live panel draws, rendered alone (no window, no desktop).")
+        print("surface: sampled from the rendered pixels, compared with the token hex (AC-G20).")
+        print("text regions (sampled): every text of the panel publishes its frame and the colour it must use; in each frame,")
+        print("the pixels of that colour (within 3/255) vs the sampled surface, need 4.5. A region with fewer than 8 such pixels is")
+        print("\"missing\", and a row without its label, % or reason (or a tool without its name) is \"not drawn\"; both FAIL.")
+        print("non-text min (computed): glyph, meter, track edge and focus constants vs the sampled surface. Need 3.\n")
+        print("| capture | surface (sampled) | token | equal | regions | weakest region | failures | non-text min (computed) | pass |")
+        print("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+        var pass = true
+        for scenario in fixture.scenarios {
+            for theme in Theme.all where !theme.increaseContrast || scenario.name == increaseContrastScenario {
+                let suffix = theme.appearance.rawValue + (theme.increaseContrast ? "-increase-contrast" : "")
+                let name = "panel-\(scenario.name)-\(suffix)"
+                let tools = scenario.tools(now: fixture.now)
+                let sink = RegionSink()
+                let view = PanelContent(
+                    tools: tools,
+                    updated: PanelText.updated(lastUpdated: scenario.lastUpdated, isLoading: scenario.loading ?? false, now: fixture.now),
+                    now: fixture.now, theme: theme, isRefreshing: scenario.loading ?? false, animated: false
+                )
+                .padding(12)
+                .background(Color(white: theme.appearance == .dark ? 0.1 : 0.85))
+                .overlayPreferenceValue(CaptureRegionKey.self) { regions in
+                    GeometryReader { proxy in
+                        let _ = sink.record(regions.map { ($0.id, $0.color, proxy[$0.bounds]) })
+                        Color.clear
+                    }
+                }
+                let bitmap = try Bitmap(try write(view, to: dir.appendingPathComponent("\(name).png")))
+                // Inside the panel's left padding, below the rounded corner.
+                let surface = bitmap.rgb(at: (Int((12 + 6) * scale), Int((12 + 40) * scale)))
+                let equal = surface.hex == theme.surface.hex
+                // Every text region on its own, in the colour it must be drawn in.
+                var failures: [String] = []
+                var weakest: (id: String, ratio: Double)?
+                for (id, color, rect) in sink.regions {
+                    let found = bitmap.crop(rect.applying(CGAffineTransform(scaleX: scale, y: scale)))
+                        .pixels(near: color, tolerance: 3)
+                    guard found.count >= 8 else {
+                        failures.append("\(id) missing")
+                        continue
+                    }
+                    let ratio = found.map { $0.contrast(with: surface) }.min() ?? 0
+                    if ratio < 4.5 { failures.append("\(id) \(fmt(ratio))") }
+                    if weakest.map({ ratio < $0.ratio }) ?? true { weakest = (id, ratio) }
+                }
+                // Each row must publish its label, % and reason, and each tool its name.
+                let ids = Set(sink.regions.map(\.0))
+                var expected = ["title"]
+                for status in tools where !tools.allSatisfy({ if case .notFound = $0.data { true } else { false } }) {
+                    expected.append("\(status.tool.name) name")
+                    for row in PanelText.rows(status, now: fixture.now) {
+                        expected += ["label", "%", "reason"].map { "\(row.accessibilityLabel): \($0)" }
+                    }
+                }
+                failures += expected.filter { !ids.contains($0) }.map { "\($0) not drawn" }
+                let nonText = theme.nonTextColors.map { $0.rgb.contrast(with: surface) }.min() ?? 0
+                let ok = equal && failures.isEmpty && nonText >= 3
+                pass = pass && ok
+                let weakestCell = weakest.map { "\(fmt($0.ratio)) (\($0.id))" } ?? "none"
+                print("| \(name) | \(surface.hex) | \(theme.surface.hex) | \(equal ? "yes" : "NO") | \(sink.regions.count) | \(weakestCell) | \(failures.isEmpty ? "-" : failures.joined(separator: "; ")) | \(fmt(nonText)) | \(ok ? "yes" : "NO") |")
+            }
+        }
+        return pass
+    }
+
+    /// AC-G18/AC-G21: the panel in pace attention, light and dark. Every meter
+    /// publishes its frame: where the projection passes 100%, the end mark's
+    /// pixels must stand above the track at its last points; elsewhere nothing
+    /// may draw there; and no meter draws right of its track.
+    private static func attentionPanels(_ fixture: CaptureFixture, to dir: URL) throws -> Bool {
+        print("\n## Attention panel and the end mark (AC-G18, AC-G21)\n")
+        print("panel-attention-<appearance>.png: the \(attentionScenario) fixture. Sampled per meter from the rendered pixels:")
+        print("mark: state-colour pixels above the track at its last \(Int(MeterGeometry.markWidth)) pt (need >= 4 with an end mark, 0 without).")
+        print("outside: state-colour pixels right of the track (need 0). reason: the row's reason line text.\n")
+        print("| capture | meter | end mark expected | mark pixels | outside pixels | reason | pass |")
+        print("| --- | --- | --- | --- | --- | --- | --- |")
+        guard let scenario = fixture.scenarios.first(where: { $0.name == attentionScenario }) else {
+            print("| missing fixture \(attentionScenario) | | | | | | NO |")
+            return false
+        }
+        var pass = true
+        var marks = 0
+        for appearance in Appearance.allCases {
+            let theme = Theme(appearance: appearance, increaseContrast: false)
+            let name = "panel-attention-\(appearance.rawValue)"
+            let tools = scenario.tools(now: fixture.now)
+            let sink = MeterSink()
+            let view = PanelContent(
+                tools: tools, updated: PanelText.updated(lastUpdated: scenario.lastUpdated, isLoading: false, now: fixture.now),
+                now: fixture.now, theme: theme, animated: false
+            )
+            .padding(12)
+            .background(Color(white: appearance == .dark ? 0.1 : 0.85))
+            .overlayPreferenceValue(MeterRegionKey.self) { meters in
+                GeometryReader { proxy in
+                    let _ = sink.record(meters.map { ($0.id, $0.color, $0.endMark, proxy[$0.bounds]) })
+                    Color.clear
+                }
+            }
+            let bitmap = try Bitmap(try write(view, to: dir.appendingPathComponent("\(name).png")))
+            let reasons = Dictionary(tools.flatMap { PanelText.rows($0, now: fixture.now) }.map { ("\($0.accessibilityLabel): meter", $0.reason) },
+                                     uniquingKeysWith: { a, _ in a })
+            func count(_ rect: CGRect, _ color: RGB) -> Int {
+                bitmap.crop(rect.applying(CGAffineTransform(scaleX: scale, y: scale))).pixels(near: color, tolerance: 24).count
+            }
+            for (id, color, endMark, rect) in sink.meters {
+                let above = CGRect(x: rect.maxX - MeterGeometry.markWidth, y: rect.minY - MeterGeometry.markOverhang,
+                                   width: MeterGeometry.markWidth, height: MeterGeometry.markOverhang)
+                let right = CGRect(x: rect.maxX, y: rect.minY - MeterGeometry.markOverhang,
+                                   width: 6, height: rect.height + 2 * MeterGeometry.markOverhang)
+                let mark = count(above, color)
+                let outside = count(right, color)
+                let reason = reasons[id] ?? ""
+                let ok = (endMark ? mark >= 4 : mark == 0) && outside == 0 && !reason.isEmpty
+                if endMark { marks += 1 }
+                pass = pass && ok
+                print("| \(name) | \(id) | \(endMark ? "yes" : "no") | \(mark) | \(outside) | \(reason.isEmpty ? "MISSING" : reason) | \(ok ? "yes" : "NO") |")
+            }
+        }
+        // The fixture exists to show the end mark: one per appearance at least.
+        if marks < Appearance.allCases.count {
+            print("| fixture | no meter with an end mark | | | | | NO |")
+            pass = false
+        }
+        return pass
+    }
+
+    // MARK: Width and strings
+
+    private static func widths(_ fixture: CaptureFixture) -> Bool {
+        print("\n## Item width per fixture (computed from the BarView layout at 2x, not measured on the menu bar)\n")
+        print("The live item adds the menu bar's own padding around this; run --measure on a real Mac for AC-G17.\n")
+        print("AC-G17 counts content only (logos, glyphs, % and gaps), not the ~16 pt macOS adds. The % uses tabular digits.\n")
+        print("| fixture | content width (pt) | within \(Int(widthBudget)) pt |")
+        print("| --- | --- | --- |")
+        var pass = true
+        let theme = Theme(appearance: .light, increaseContrast: false)
+        let widest = [BarSegment(tool: .claude, glyph: .reached, text: "100%"), BarSegment(tool: .codex, glyph: .reached, text: "100%")]
+        let rows = [("two \"100%\" segments (widest)", widest)]
+            + fixture.scenarios.map { ($0.name, Bar.segments($0.tools(now: fixture.now))) }
+        for (name, segments) in rows {
+            let width = BarRenderer.width(segments, theme: theme)
+            let ok = width <= widthBudget
+            pass = pass && ok
+            let over = ok ? "yes" : "NO, over by \(String(format: "%.1f", width - widthBudget)) pt"
+            print("| \(name) | \(String(format: "%.1f", width)) | \(over) |")
+        }
+        return pass
+    }
+
+    private static func strings(_ fixture: CaptureFixture) {
+        print("\n## VoiceOver value of the item per fixture (label: \"\(Bar.accessibilityLabel)\")\n")
+        for scenario in fixture.scenarios {
+            print("- \(scenario.name): \(Bar.accessibilityValue(scenario.tools(now: fixture.now), now: fixture.now))")
+        }
+        print("\n## Panel rows per fixture: reason line, and VoiceOver label: value (AC-G15)\n")
+        for scenario in fixture.scenarios {
+            for status in scenario.tools(now: fixture.now) {
+                for row in PanelText.rows(status, now: fixture.now) {
+                    print("- \(scenario.name) | \(row.reason) | \(row.accessibilityLabel): \(row.accessibilityValue)")
+                }
+            }
+        }
+    }
+
+    private static func notification(_ fixture: CaptureFixture, to dir: URL) throws {
         let note = NotificationPreview(title: fixture.notification.title, message: fixture.notification.body)
         try write(note, to: dir.appendingPathComponent("notification-rendered.png"))
         print("\nnotification-rendered.png: rendered notification content (title \"\(fixture.notification.title)\",")
         print("body \"\(fixture.notification.body)\"), not a screenshot of a real macOS notification.")
-        return allPass ? 0 : 1
     }
 
-    /// AC12: writes grayscale and colour-vision-deficiency versions of the
-    /// light captures and checks that the four summary glyphs stay visible and
-    /// distinct in each.
-    private static func simulate(_ captures: [(state: String, bitmap: Bitmap)], to dir: URL) throws -> Bool {
-        print("\nAC12 simulations of the light captures. Matrices: Machado, Oliveira and Fernandes (2009),")
-        print("severity 1.0, applied to linear sRGB; grayscale is WCAG relative luminance.")
-        print("glyph contrast: each state tint vs the backing after simulation (>= 3).")
-        print("visible pixels: fewest glyph pixels in any state's summary-glyph mask (>= \(GlyphCheck.minVisiblePixels));")
-        print("a blank glyph fails here before shapes are compared.")
-        print("shape distance: smallest Jaccard distance between two states' masks (>= \(GlyphCheck.minShapeDistance)).\n")
-        print("| simulation | glyph contrast min | visible pixels min | shape distance min | pass |")
-        print("| --- | --- | --- | --- | --- |")
-        var allPass = true
-        for vision in Vision.allCases {
-            var masks: [[Bool]] = []
-            for (state, bitmap) in captures {
-                let simulated = bitmap.map(vision.simulate)
-                try write(simulated, to: dir.appendingPathComponent("sim-\(vision.name)-pill-\(state)-light.png"))
-                masks.append(glyphMask(simulated))
-            }
-            let backing = vision.simulate(Palette.backing)
-            let contrast = GaugeState.allCases.map { vision.simulate($0.tint).contrast(with: backing) }.min() ?? 0
-            let shapes = GlyphCheck.evaluate(masks)
-            let pass = contrast >= 3 && shapes.pass && masks.count == 4
-            allPass = allPass && pass
-            print("| \(vision.name) | \(fmt(contrast)):1 | \(shapes.visibleMin) | \(fmt(shapes.distanceMin)) | \(pass ? "yes" : "NO") |")
-            if vision == .grayscale, let first = masks.first {
-                // Self-check: the same masks with one glyph blanked out must fail.
-                let blanked = [[Bool](repeating: false, count: first.count)] + masks.dropFirst()
-                let rejected = !GlyphCheck.evaluate(blanked).pass
-                allPass = allPass && rejected
-                print("| self-check: grayscale with one glyph blank | - | \(GlyphCheck.evaluate(blanked).visibleMin) | - | \(rejected ? "fails as expected" : "NO, passed") |")
-            }
-        }
-        return allPass
-    }
-
-    /// Between the backing's edge (margin + 2) and the summary glyph (margin + 12), at mid height.
-    private static func backingPoint(in bitmap: Bitmap) -> (x: Int, y: Int) {
-        (Int((margin + 6) * scale), bitmap.height / 2)
-    }
-
-    /// Pixels of the summary glyph area that stand out from the backing.
-    private static func glyphMask(_ bitmap: Bitmap) -> [Bool] {
-        let backing = bitmap.rgb(at: backingPoint(in: bitmap)).luminance
-        let xs = Int((margin + 8) * scale)..<Int((margin + 30) * scale)
-        let ys = (bitmap.height / 2 - Int(12 * scale))..<(bitmap.height / 2 + Int(12 * scale))
-        return ys.flatMap { y in xs.map { x in abs(bitmap.rgb(at: (x, y)).luminance - backing) > 0.05 } }
-    }
+    // MARK: Helpers
 
     private static func fmt(_ ratio: Double) -> String { String(format: "%.2f", ratio) }
 
-    @discardableResult
-    private static func write(_ view: some View, to url: URL) throws -> CGImage {
+    private static func image(_ view: some View) throws -> CGImage {
         let renderer = ImageRenderer(content: view)
         renderer.scale = scale
-        guard let image = renderer.cgImage else { throw CollectorError.failed("Could not render \(url.lastPathComponent).") }
+        guard let image = renderer.cgImage else { throw CollectorError.failed("Could not render a capture.") }
+        return image
+    }
+
+    @discardableResult
+    private static func write(_ view: some View, to url: URL) throws -> CGImage {
+        let image = try image(view)
         try write(image, to: url)
         return image
     }
@@ -209,74 +511,6 @@ private enum Vision: CaseIterable {
     }
 }
 
-/// An opaque sRGB RGBA8 copy of an image, with (0, 0) at the top left.
-private struct Bitmap {
-    let width: Int
-    let height: Int
-    private(set) var bytes: [UInt8]
-
-    private static let space = CGColorSpace(name: CGColorSpace.sRGB)!
-    private static let info = CGImageAlphaInfo.premultipliedLast.rawValue
-
-    init(_ image: CGImage) throws {
-        width = image.width
-        height = image.height
-        bytes = [UInt8](repeating: 0, count: width * height * 4)
-        let (w, h) = (width, height)
-        // The buffer must outlive both the context and the draw, so both happen inside this closure.
-        let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
-            guard let context = CGContext(
-                data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                space: Self.space, bitmapInfo: Self.info
-            ) else { return false }
-            context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-            return true
-        }
-        guard drawn else { throw CollectorError.failed("Could not read the capture pixels.") }
-    }
-
-    private init(width: Int, height: Int, bytes: [UInt8]) {
-        self.width = width
-        self.height = height
-        self.bytes = bytes
-    }
-
-    func rgb(at point: (x: Int, y: Int)) -> RGB {
-        let i = (point.y * width + point.x) * 4
-        return RGB(red: Double(bytes[i]) / 255, green: Double(bytes[i + 1]) / 255, blue: Double(bytes[i + 2]) / 255)
-    }
-
-    /// Applies `transform` to every pixel; captures are opaque, so alpha stays 255.
-    func map(_ transform: (RGB) -> RGB) -> Bitmap {
-        var out = bytes
-        var cache: [UInt32: (UInt8, UInt8, UInt8)] = [:]
-        for i in stride(from: 0, to: out.count, by: 4) {
-            let key = UInt32(out[i]) << 16 | UInt32(out[i + 1]) << 8 | UInt32(out[i + 2])
-            let mapped = cache[key] ?? {
-                let c = transform(RGB(red: Double(out[i]) / 255, green: Double(out[i + 1]) / 255, blue: Double(out[i + 2]) / 255))
-                let v = (UInt8((c.red * 255).rounded()), UInt8((c.green * 255).rounded()), UInt8((c.blue * 255).rounded()))
-                cache[key] = v
-                return v
-            }()
-            (out[i], out[i + 1], out[i + 2]) = mapped
-        }
-        return Bitmap(width: width, height: height, bytes: out)
-    }
-
-    func image() throws -> CGImage {
-        var copy = bytes
-        let (w, h) = (width, height)
-        let image = copy.withUnsafeMutableBytes { buffer -> CGImage? in
-            CGContext(
-                data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                space: Self.space, bitmapInfo: Self.info
-            )?.makeImage()
-        }
-        guard let image else { throw CollectorError.failed("Could not encode the simulated capture.") }
-        return image
-    }
-}
-
 /// A stand-in for a macOS notification banner showing the alert's real text.
 private struct NotificationPreview: View {
     let title: String
@@ -285,15 +519,15 @@ private struct NotificationPreview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Rendered notification content - not a screenshot of a real notification")
-                .font(.system(size: 10))
+                .font(Typography.secondary)
                 .foregroundStyle(Color(white: 0.35))
             HStack(alignment: .top, spacing: 10) {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(Color(white: 0.78))
                     .frame(width: 32, height: 32)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.system(size: 13, weight: .semibold))
-                    Text(message).font(.system(size: 13))
+                    Text(title).font(Typography.primary)
+                    Text(message).font(Typography.primaryRegular)
                 }
                 .foregroundStyle(Color(white: 0.1))
                 Spacer(minLength: 0)
@@ -305,6 +539,25 @@ private struct NotificationPreview: View {
         }
         .padding(16)
         .background(Color.white)
+    }
+}
+/// Collects the panel's meters while ImageRenderer lays the panel out.
+@MainActor
+private final class MeterSink {
+    private(set) var meters: [(String, RGB, Bool, CGRect)] = []
+
+    func record(_ meters: [(String, RGB, Bool, CGRect)]) {
+        self.meters = meters
+    }
+}
+
+/// Collects the panel's text regions while ImageRenderer lays the panel out.
+@MainActor
+private final class RegionSink {
+    private(set) var regions: [(String, RGB, CGRect)] = []
+
+    func record(_ regions: [(String, RGB, CGRect)]) {
+        self.regions = regions
     }
 }
 #endif

@@ -15,17 +15,45 @@ struct QuotaWindow: Decodable, Identifiable, Equatable {
     let creditBalance: Bool?
     let resetsAt: Date?
     let detail: String?
+    /// Length of the window in minutes (300, 10080), when the source reports it.
+    let windowMinutes: Int?
+    /// The collector's pace forecast, when it has one for this window.
+    let pace: Pace?
+}
 
-    /// Credit balances are not quotas: they never warn.
-    var state: GaugeState? {
-        usedPct.map { creditBalance == true ? .ok : GaugeState(pct: $0) }
+extension QuotaWindow {
+    private enum CodingKeys: String, CodingKey {
+        case id, label, usedPct, creditBalance, resetsAt, detail, windowMinutes, pace
+    }
+
+    /// A malformed length (such as 300.5) is dropped, not fatal: the window
+    /// then has no known limit, and the rest of the report still decodes.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        label = (try? c.decodeIfPresent(String.self, forKey: .label)) ?? id
+        usedPct = try c.decodeIfPresent(Double.self, forKey: .usedPct)
+        creditBalance = try? c.decodeIfPresent(Bool.self, forKey: .creditBalance)
+        resetsAt = try? c.decodeIfPresent(Date.self, forKey: .resetsAt)
+        detail = try? c.decodeIfPresent(String.self, forKey: .detail)
+        windowMinutes = try? c.decodeIfPresent(Int.self, forKey: .windowMinutes)
+        // A malformed forecast is dropped: the row then follows the plain-% rule.
+        pace = try? c.decodeIfPresent(Pace.self, forKey: .pace)
+    }
+}
+
+/// Decodes an element, or nil when it is malformed, so one bad element does not reject its array.
+private struct Lossy<Element: Decodable>: Decodable {
+    let value: Element?
+
+    init(from decoder: Decoder) throws {
+        value = try? Element(from: decoder)
     }
 }
 
 struct HarnessReport: Decodable, Identifiable, Equatable {
     let harness: String
     let name: String
-    let short: String
     let status: ReportStatus
     let plan: String?
     let windows: [QuotaWindow]
@@ -35,45 +63,90 @@ struct HarnessReport: Decodable, Identifiable, Equatable {
 
     var id: String { harness }
 
+    /// The fullest quota window, ignoring credit balances; nil unless the reading is ok.
     var worstPct: Double? {
         guard status == .ok else { return nil }
         return windows.filter { $0.creditBalance != true }.compactMap(\.usedPct).max()
     }
 }
 
+extension HarnessReport {
+    private enum CodingKeys: String, CodingKey {
+        case harness, name, status, plan, windows, message, dataAsOf, staleAge
+    }
+
+    /// A malformed window is skipped instead of failing the report, and with it
+    /// the whole collector run.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        harness = try c.decode(String.self, forKey: .harness)
+        name = try c.decode(String.self, forKey: .name)
+        status = try c.decode(ReportStatus.self, forKey: .status)
+        plan = try? c.decodeIfPresent(String.self, forKey: .plan)
+        windows = (try c.decodeIfPresent([Lossy<QuotaWindow>].self, forKey: .windows) ?? []).compactMap(\.value)
+        message = try? c.decodeIfPresent(String.self, forKey: .message)
+        dataAsOf = try? c.decodeIfPresent(Date.self, forKey: .dataAsOf)
+        staleAge = try? c.decodeIfPresent(String.self, forKey: .staleAge)
+    }
+}
+
+/// Every time and percentage the app shows. Each duration is written with its
+/// meaning ("resets in …", "… ago", "for …"), never bare (AC-G8).
 enum Format {
-    /// Whole percent, rounded down so the number never shows a state it has not reached.
+    /// Whole percent, capped at 100 and rounded down, so the number never shows
+    /// a state it has not reached and never reads above 100%.
     static func pct(_ pct: Double) -> String {
-        "\(Int(pct.rounded(.down)))%"
+        "\(Int(min(100, max(0, pct)).rounded(.down)))%"
     }
 
-    /// Compact data age, as in src/state.ts: "now", "3m", "2h", "3d".
-    static func age(_ date: Date, now: Date = .now) -> String {
-        let minutes = max(0, Int((now.timeIntervalSince(date) / 60).rounded(.down)))
-        if minutes < 1 { return "now" }
+    /// Whole minutes from `from` to `to`, never negative.
+    static func minutes(from: Date, to: Date) -> Int {
+        max(0, Int((to.timeIntervalSince(from) / 60).rounded(.down)))
+    }
+
+    /// Compact duration for reset times: "45m", "2h 05m", "3d 4h", "3d".
+    static func duration(minutes: Int) -> String {
         if minutes < 60 { return "\(minutes)m" }
         let hours = minutes / 60
-        return hours < 24 ? "\(hours)h" : "\(hours / 24)d"
+        if hours < 24 { return "\(hours)h " + String(format: "%02dm", minutes % 60) }
+        return hours % 24 == 0 ? "\(hours / 24)d" : "\(hours / 24)d \(hours % 24)h"
     }
 
-    /// A compact age marked as past for the pill row, so it never reads as a
-    /// countdown: "just now", "3m ago", "2h ago", "3d ago".
-    static func ago(_ age: String) -> String {
-        age == "now" ? "just now" : "\(age) ago"
-    }
-
-    /// Time until a reset, as in the notifications: "45m", "2h 10m", "3d 4h".
-    static func relative(to target: Date, from now: Date = .now) -> String {
-        let minutes = max(0, Int((target.timeIntervalSince(now) / 60).rounded(.down)))
-        if minutes < 60 { return "\(minutes)m" }
+    /// The same duration for VoiceOver: "45 min", "2 h 5 min", "3 days 4 h", "1 day".
+    static func spokenDuration(minutes: Int) -> String {
+        if minutes < 60 { return "\(minutes) min" }
         let hours = minutes / 60
-        if hours < 24 { return "\(hours)h \(minutes % 60)m" }
-        return "\(hours / 24)d \(hours % 24)h"
+        if hours < 24 { return minutes % 60 == 0 ? "\(hours) h" : "\(hours) h \(minutes % 60) min" }
+        let days = hours / 24
+        let dayText = days == 1 ? "1 day" : "\(days) days"
+        return hours % 24 == 0 ? dayText : "\(dayText) \(hours % 24) h"
     }
 
-    static func clock(_ date: Date, relativeTo now: Date = .now) -> String {
-        let time = date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
-        if Calendar.current.isDate(date, inSameDayAs: now) { return time }
-        return "\(date.formatted(.dateTime.day(.twoDigits).month(.twoDigits))) \(time)"
+    /// "resets in 2h 10m".
+    static func resetsIn(_ date: Date, now: Date) -> String {
+        "resets in \(duration(minutes: minutes(from: now, to: date)))"
+    }
+
+    /// Said instead of "resets in …" when the source reports no reset time.
+    static let resetUnknown = "reset time unknown"
+
+    /// "resets in 2 h 10 min".
+    static func spokenResetsIn(_ date: Date, now: Date) -> String {
+        "resets in \(spokenDuration(minutes: minutes(from: now, to: date)))"
+    }
+
+    /// A length of past time: "31 min", "2 h", "1 day", "3 days".
+    static func span(minutes: Int) -> String {
+        if minutes < 60 { return "\(minutes) min" }
+        let hours = minutes / 60
+        if hours < 24 { return "\(hours) h" }
+        let days = hours / 24
+        return days == 1 ? "1 day" : "\(days) days"
+    }
+
+    /// "just now", "31 min ago", "2 h ago", "3 days ago".
+    static func ago(_ date: Date, now: Date) -> String {
+        let minutes = minutes(from: date, to: now)
+        return minutes < 1 ? "just now" : "\(span(minutes: minutes)) ago"
     }
 }
