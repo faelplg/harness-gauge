@@ -1,4 +1,4 @@
-// Renders the AC18 pill captures from fixture readings, never from real usage data.
+// Renders the Harness Gauge captures (AC-G18) from fictional fixture readings, never from real usage data.
 // Usage: bun scripts/render-captures.ts <out-dir> [--scratch-path <swift build dir>]
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -22,23 +22,40 @@ const now = new Date("2026-12-14T12:00:00Z");
 const minutesAgo = (m: number) => new Date(now.getTime() - m * 60_000);
 const inMinutes = (m: number) => new Date(now.getTime() + m * 60_000);
 
-const claude = (usedPct: number, over: Partial<HarnessReport> = {}): HarnessReport => ({
-  harness: "claude", name: "Claude Code", short: "CC", status: "ok",
-  windows: [{ id: "five_hour", label: "5h", usedPct, resetsAt: inMinutes(130) }],
-  dataAsOf: minutesAgo(3), ...over,
-});
-const codex = (usedPct: number, over: Partial<HarnessReport> = {}): HarnessReport => ({
-  harness: "codex", name: "Codex", short: "CX", status: "ok",
-  windows: [{ id: "primary", label: "5h", usedPct, resetsAt: inMinutes(200) }],
-  dataAsOf: minutesAgo(1), ...over,
-});
+type Window = HarnessReport["windows"][number];
+/** A window as the collector reports it, told apart by its length in minutes. */
+const fiveHour = (id: string, usedPct: number, resetIn: number): Window =>
+  ({ id, label: "5h", windowMinutes: 300, usedPct, resetsAt: inMinutes(resetIn) });
+const weekly = (id: string, usedPct: number, resetIn: number): Window =>
+  ({ id, label: "Week", windowMinutes: 10080, usedPct, resetsAt: inMinutes(resetIn) });
 
+const claude = (windows: Window[], over: Partial<HarnessReport> = {}): HarnessReport => ({
+  harness: "claude", name: "Claude Code", short: "CC", status: "ok", windows, dataAsOf: minutesAgo(1), ...over,
+});
+const codex = (windows: Window[], over: Partial<HarnessReport> = {}): HarnessReport => ({
+  harness: "codex", name: "Codex", short: "CX", status: "ok", windows, dataAsOf: minutesAgo(2), ...over,
+});
+const claudeOK = claude([fiveHour("five_hour", 30, 190), weekly("seven_day", 36, 3120)]);
+const codexOK = codex([fiveHour("primary", 16, 260), weekly("secondary", 22, 7320)]);
+
+// The prototype's fixtures, on the plain-% rule of slice 3a (from 80% runs out, 100% reached).
 const scenarios = [
-  { name: "ok", reports: [claude(62), codex(41)] },
-  { name: "warn", reports: [claude(82), codex(41)] },
-  { name: "critical", reports: [claude(62), codex(96, { dataAsOf: minutesAgo(2) })] },
-  { name: "stale", reports: [claude(91, { status: "stale", dataAsOf: minutesAgo(3 * 24 * 60), staleAge: "3d" }), codex(41)] },
-];
+  { name: "all-ok", reports: [claudeOK, codexOK] },
+  { name: "attention", reports: [claude([fiveHour("five_hour", 85, 130), weekly("seven_day", 52, 3120)]), codexOK] },
+  { name: "codex-done", reports: [claudeOK, codex([fiveHour("primary", 100, 65), weekly("secondary", 61, 7320)], { dataAsOf: minutesAgo(1) })] },
+  { name: "weekly-attention", reports: [claude([fiveHour("five_hour", 30, 200), weekly("seven_day", 84, 3120)]), codexOK] },
+  { name: "codex-weekly-only", reports: [claudeOK, codex([weekly("primary", 22, 7320)])] },
+  { name: "low", reports: [claude([fiveHour("five_hour", 3, 296), weekly("seven_day", 36, 3120)], { dataAsOf: minutesAgo(2) }), codex([fiveHour("primary", 6, 290), weekly("secondary", 22, 7320)], { dataAsOf: minutesAgo(1) })] },
+  { name: "extremes", reports: [claude([fiveHour("five_hour", 100, 299), weekly("seven_day", 100, 8640)]), codex([fiveHour("primary", 0, 300), weekly("secondary", 99, 10020)], { dataAsOf: minutesAgo(1) })] },
+  { name: "over-100-input", reports: [claude([fiveHour("five_hour", 112.5, 120), weekly("seven_day", 140, 3000)]), codexOK] },
+  { name: "stale", reports: [claudeOK, codex([fiveHour("primary", 62, 0), weekly("secondary", 44, 3000)], { status: "stale", dataAsOf: minutesAgo(3 * 24 * 60), staleAge: "3d" })] },
+  { name: "error", reports: [claudeOK, codex([], { status: "error", message: "Couldn't read the Codex session log.", dataAsOf: undefined })], lastAttempt: minutesAgo(1) },
+  { name: "loading", reports: [], loading: true },
+  { name: "empty", reports: [
+    claude([], { status: "unavailable", dataAsOf: undefined, message: "No Claude Code usage recorded yet. Install the quota-pill plugin in Claude Code and send a message." }),
+    codex([], { status: "unavailable", dataAsOf: undefined, message: "No Codex session in the last 8 days. Use Codex once to record one." }),
+  ] },
+].map((s) => ({ lastUpdated: s.loading ? undefined : minutesAgo(1), ...s }));
 const notification = formatAlert("Claude Code", 82, inMinutes(130), now);
 
 await mkdir(outDir, { recursive: true });
