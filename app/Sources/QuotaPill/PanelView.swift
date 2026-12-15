@@ -310,6 +310,7 @@ private struct LimitRow: View {
                     .captureRegion("\(row.accessibilityLabel): %", theme.text)
             }
             Meter(fraction: row.fraction, color: tint, hatched: row.isOld, projection: row.projection, theme: theme)
+                .captureMeter("\(row.accessibilityLabel): meter", tint, endMark: !row.isOld && (row.projection ?? 0) > 1)
                 .padding(.leading, 20)
                 .padding(.trailing, 6)
             // Pending and early reasons run to two lines; they wrap, never truncate.

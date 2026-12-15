@@ -39,10 +39,12 @@ enum Captures {
     private static let scale: CGFloat = 2
     /// The item captures, each mapped to the fixture that shows that state.
     private static let barStates: [(state: String, scenario: String)] = [
-        ("lasts", "all-ok"), ("runs-out", "attention"), ("reached", "codex-done"),
+        ("lasts", "all-ok"), ("runs-out", "pace-attention"), ("reached", "codex-done"),
         ("old", "stale"), ("error", "error"), ("loading", "loading"),
     ]
-    private static let increaseContrastScenario = "attention"
+    private static let increaseContrastScenario = "pace-attention"
+    /// The panel-attention capture (AC-G18, AC-G21): pace attention with the end mark.
+    private static let attentionScenario = "pace-attention"
     private static let widthBudget: CGFloat = 145
 
     static func run(_ arguments: [String]) -> Int32 {
@@ -64,11 +66,14 @@ enum Captures {
             pass = try logos(to: dir) && pass
             pass = try glyphSheets(to: dir) && pass
             pass = try renderPanels(fixture, to: dir) && pass
-            pass = widths(fixture) && pass
+            pass = try attentionPanels(fixture, to: dir) && pass
+            let widthPass = widths(fixture)
             strings(fixture)
             try notification(fixture, to: dir)
-            print("\nOverall: \(pass ? "PASS" : "FAIL")")
-            return pass ? 0 : 1
+            print("\nAll gates but the width budget: \(pass ? "PASS" : "FAIL")")
+            print("Width budget (AC-G17, content width): \(widthPass ? "PASS" : "FAIL")")
+            print("Overall: \(pass && widthPass ? "PASS" : "FAIL")")
+            return pass && widthPass ? 0 : 1
         } catch {
             FileHandle.standardError.write(Data("\(error)\n".utf8))
             return 1
@@ -337,20 +342,87 @@ enum Captures {
         return pass
     }
 
+    /// AC-G18/AC-G21: the panel in pace attention, light and dark. Every meter
+    /// publishes its frame: where the projection passes 100%, the end mark's
+    /// pixels must stand above the track at its last points; elsewhere nothing
+    /// may draw there; and no meter draws right of its track.
+    private static func attentionPanels(_ fixture: CaptureFixture, to dir: URL) throws -> Bool {
+        print("\n## Attention panel and the end mark (AC-G18, AC-G21)\n")
+        print("panel-attention-<appearance>.png: the \(attentionScenario) fixture. Sampled per meter from the rendered pixels:")
+        print("mark: state-colour pixels above the track at its last \(Int(MeterGeometry.markWidth)) pt (need >= 4 with an end mark, 0 without).")
+        print("outside: state-colour pixels right of the track (need 0). reason: the row's reason line text.\n")
+        print("| capture | meter | end mark expected | mark pixels | outside pixels | reason | pass |")
+        print("| --- | --- | --- | --- | --- | --- | --- |")
+        guard let scenario = fixture.scenarios.first(where: { $0.name == attentionScenario }) else {
+            print("| missing fixture \(attentionScenario) | | | | | | NO |")
+            return false
+        }
+        var pass = true
+        var marks = 0
+        for appearance in Appearance.allCases {
+            let theme = Theme(appearance: appearance, increaseContrast: false)
+            let name = "panel-attention-\(appearance.rawValue)"
+            let tools = scenario.tools(now: fixture.now)
+            let sink = MeterSink()
+            let view = PanelContent(
+                tools: tools, updated: PanelText.updated(lastUpdated: scenario.lastUpdated, isLoading: false, now: fixture.now),
+                now: fixture.now, theme: theme, animated: false
+            )
+            .padding(12)
+            .background(Color(white: appearance == .dark ? 0.1 : 0.85))
+            .overlayPreferenceValue(MeterRegionKey.self) { meters in
+                GeometryReader { proxy in
+                    let _ = sink.record(meters.map { ($0.id, $0.color, $0.endMark, proxy[$0.bounds]) })
+                    Color.clear
+                }
+            }
+            let bitmap = try Bitmap(try write(view, to: dir.appendingPathComponent("\(name).png")))
+            let reasons = Dictionary(tools.flatMap { PanelText.rows($0, now: fixture.now) }.map { ("\($0.accessibilityLabel): meter", $0.reason) },
+                                     uniquingKeysWith: { a, _ in a })
+            func count(_ rect: CGRect, _ color: RGB) -> Int {
+                bitmap.crop(rect.applying(CGAffineTransform(scaleX: scale, y: scale))).pixels(near: color, tolerance: 24).count
+            }
+            for (id, color, endMark, rect) in sink.meters {
+                let above = CGRect(x: rect.maxX - MeterGeometry.markWidth, y: rect.minY - MeterGeometry.markOverhang,
+                                   width: MeterGeometry.markWidth, height: MeterGeometry.markOverhang)
+                let right = CGRect(x: rect.maxX, y: rect.minY - MeterGeometry.markOverhang,
+                                   width: 6, height: rect.height + 2 * MeterGeometry.markOverhang)
+                let mark = count(above, color)
+                let outside = count(right, color)
+                let reason = reasons[id] ?? ""
+                let ok = (endMark ? mark >= 4 : mark == 0) && outside == 0 && !reason.isEmpty
+                if endMark { marks += 1 }
+                pass = pass && ok
+                print("| \(name) | \(id) | \(endMark ? "yes" : "no") | \(mark) | \(outside) | \(reason.isEmpty ? "MISSING" : reason) | \(ok ? "yes" : "NO") |")
+            }
+        }
+        // The fixture exists to show the end mark: one per appearance at least.
+        if marks < Appearance.allCases.count {
+            print("| fixture | no meter with an end mark | | | | | NO |")
+            pass = false
+        }
+        return pass
+    }
+
     // MARK: Width and strings
 
     private static func widths(_ fixture: CaptureFixture) -> Bool {
         print("\n## Item width per fixture (computed from the BarView layout at 2x, not measured on the menu bar)\n")
         print("The live item adds the menu bar's own padding around this; run --measure on a real Mac for AC-G17.\n")
+        print("AC-G17 counts content only (logos, glyphs, % and gaps), not the ~16 pt macOS adds. The % uses tabular digits.\n")
         print("| fixture | content width (pt) | within \(Int(widthBudget)) pt |")
         print("| --- | --- | --- |")
         var pass = true
         let theme = Theme(appearance: .light, increaseContrast: false)
-        for scenario in fixture.scenarios {
-            let width = BarRenderer.width(Bar.segments(scenario.tools(now: fixture.now)), theme: theme)
+        let widest = [BarSegment(tool: .claude, glyph: .reached, text: "100%"), BarSegment(tool: .codex, glyph: .reached, text: "100%")]
+        let rows = [("two \"100%\" segments (widest)", widest)]
+            + fixture.scenarios.map { ($0.name, Bar.segments($0.tools(now: fixture.now))) }
+        for (name, segments) in rows {
+            let width = BarRenderer.width(segments, theme: theme)
             let ok = width <= widthBudget
             pass = pass && ok
-            print("| \(scenario.name) | \(String(format: "%.1f", width)) | \(ok ? "yes" : "NO") |")
+            let over = ok ? "yes" : "NO, over by \(String(format: "%.1f", width - widthBudget)) pt"
+            print("| \(name) | \(String(format: "%.1f", width)) | \(over) |")
         }
         return pass
     }
@@ -359,6 +431,14 @@ enum Captures {
         print("\n## VoiceOver value of the item per fixture (label: \"\(Bar.accessibilityLabel)\")\n")
         for scenario in fixture.scenarios {
             print("- \(scenario.name): \(Bar.accessibilityValue(scenario.tools(now: fixture.now), now: fixture.now))")
+        }
+        print("\n## Panel rows per fixture: reason line, and VoiceOver label: value (AC-G15)\n")
+        for scenario in fixture.scenarios {
+            for status in scenario.tools(now: fixture.now) {
+                for row in PanelText.rows(status, now: fixture.now) {
+                    print("- \(scenario.name) | \(row.reason) | \(row.accessibilityLabel): \(row.accessibilityValue)")
+                }
+            }
         }
     }
 
@@ -460,6 +540,16 @@ private struct NotificationPreview: View {
         .background(Color.white)
     }
 }
+/// Collects the panel's meters while ImageRenderer lays the panel out.
+@MainActor
+private final class MeterSink {
+    private(set) var meters: [(String, RGB, Bool, CGRect)] = []
+
+    func record(_ meters: [(String, RGB, Bool, CGRect)]) {
+        self.meters = meters
+    }
+}
+
 /// Collects the panel's text regions while ImageRenderer lays the panel out.
 @MainActor
 private final class RegionSink {

@@ -28,3 +28,32 @@ extension View {
         #endif
     }
 }
+
+/// A meter of the panel, its state colour and whether it must draw the end
+/// mark. Debug builds publish one per meter, so the capture gate can sample the
+/// end mark and the space right of the track (AC-G21). Release builds publish nothing.
+struct MeterRegion {
+    let id: String
+    let color: RGB
+    let endMark: Bool
+    let bounds: Anchor<CGRect>
+}
+
+struct MeterRegionKey: PreferenceKey {
+    static var defaultValue: [MeterRegion] { [] }
+
+    static func reduce(value: inout [MeterRegion], nextValue: () -> [MeterRegion]) {
+        value += nextValue()
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func captureMeter(_ id: String, _ color: RGB, endMark: Bool) -> some View {
+        #if DEBUG
+        anchorPreference(key: MeterRegionKey.self, value: .bounds) { [MeterRegion(id: id, color: color, endMark: endMark, bounds: $0)] }
+        #else
+        self
+        #endif
+    }
+}
