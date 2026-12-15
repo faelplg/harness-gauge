@@ -17,6 +17,8 @@ func menuPanelFrame(anchor: CGRect, visibleFrame: CGRect, size: CGSize) -> CGRec
 /// background; the window itself is clear only outside the rounded corners.
 class MenuPanel: NSPanel {
     var onCancel: (() -> Void)?
+    /// Sees each key press before the content; returns true to consume it.
+    var onKeyDown: ((NSEvent) -> Bool)?
 
     init() {
         super.init(
@@ -40,6 +42,17 @@ class MenuPanel: NSPanel {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, onKeyDown?(event) == true { return }
+        forward(event)
+    }
+
+    /// Hands an event on to AppKit's normal dispatch. Separate so tests can
+    /// see which events got past `onKeyDown`.
+    func forward(_ event: NSEvent) {
+        super.sendEvent(event)
+    }
 
     /// Esc, and the keyboard's cancel action.
     override func cancelOperation(_ sender: Any?) {
@@ -75,20 +88,37 @@ final class MenuPanelController: NSObject, NSWindowDelegate {
         panel.contentView = host
         panel.delegate = self
         panel.onCancel = { [weak self] in self?.close(returnFocus: true) }
-    }
-
-    /// A click, keyboard or VoiceOver press on the item: open when closed, close when open.
-    func toggle(below button: NSStatusBarButton) {
-        if isOpen {
-            close(returnFocus: true)
-        } else {
-            open(below: button)
+        panel.onKeyDown = { [weak self] event in
+            self?.revealFocusRing(keyCode: event.keyCode, modifierFlags: event.modifierFlags) ?? false
         }
     }
 
-    func open(below button: NSStatusBarButton) {
+    /// A click, keyboard or VoiceOver press on the item: open when closed, close when open.
+    func toggle(below button: NSStatusBarButton, origin: PanelOpenOrigin) {
+        if isOpen {
+            close(returnFocus: true)
+        } else {
+            open(below: button, origin: origin)
+        }
+    }
+
+    /// Shows the ring on the first Tab or arrow key after a pointer open. That
+    /// key is consumed: focus is already on the first row, so it only reveals it.
+    private func revealFocusRing(keyCode: UInt16, modifierFlags: NSEvent.ModifierFlags) -> Bool {
+        guard isOpen, !model.showsFocusRing,
+              isFocusNavigationKey(keyCode: keyCode, modifierFlags: modifierFlags) else { return false }
+        model.showsFocusRing = true
+        return true
+    }
+
+    func open(below button: NSStatusBarButton, origin: PanelOpenOrigin) {
         guard !isOpen else { return }
         self.button = button
+        // Set before the first layout and paint, so a click after a keyboard
+        // open never shows one frame with the ring. After a click the ring
+        // stays hidden until Tab or an arrow key (AC-G14), but the panel is
+        // key, so Esc still closes it.
+        model.showsFocusRing = origin.showsFocusRingOnOpen
         panel.contentView?.layoutSubtreeIfNeeded()
         guard place() else { return }
         panel.makeKeyAndOrderFront(nil)
@@ -121,6 +151,7 @@ final class MenuPanelController: NSObject, NSWindowDelegate {
         close(returnFocus: false)
         panel.delegate = nil
         panel.onCancel = nil
+        panel.onKeyDown = nil
         onOpenChange = nil
     }
 
