@@ -37,9 +37,11 @@ final class Measure: NSObject, NSApplicationDelegate {
         }
         print("macOS: \(ProcessInfo.processInfo.operatingSystemVersionString)")
         print("Appearance of the item: \(controller.theme.name)\n")
-        print("Menu bar thickness: \(NSStatusBar.system.thickness) pt; bar image height: \(BarView.height) pt\n")
-        print("| fixture | item width (pt, measured on the menu bar) | item height (pt) | visible |")
-        print("| --- | --- | --- | --- |")
+        print("Menu bar thickness: \(NSStatusBar.system.thickness) pt (the item image is drawn at this height)\n")
+        print("content: BarView layout width. image: the button's image size. button: the button's frame.")
+        print("item: the status item window measured on the menu bar; item - content is the button overhead.\n")
+        print("| fixture | content width (pt) | image (pt) | button (pt) | item width (pt) | item height (pt) | overhead (pt) | visible |")
+        print("| --- | --- | --- | --- | --- | --- | --- | --- |")
         step(fixture.scenarios[...], fixture: fixture)
     }
 
@@ -59,7 +61,11 @@ final class Measure: NSObject, NSApplicationDelegate {
                     w.occlusionState.contains(.visible)
                         && NSScreen.screens.contains { $0.frame.contains(w.frame) }
                 } ?? false
-                print("| \(scenario.name) | \(String(format: "%.1f", width)) | \(String(format: "%.1f", height)) | \(onScreen ? "yes" : "no") |")
+                let content = BarRenderer.width(Bar.segments(scenario.tools(now: fixture.now)), theme: controller.theme)
+                let image = controller.item.button?.image?.size ?? .zero
+                let button = controller.item.button?.frame.size ?? .zero
+                let f = { (value: CGFloat) in String(format: "%.1f", value) }
+                print("| \(scenario.name) | \(f(content)) | \(f(image.width))x\(f(image.height)) | \(f(button.width))x\(f(button.height)) | \(f(width)) | \(f(height)) | \(f(width - content)) | \(onScreen ? "yes" : "no") |")
                 self.step(scenarios.dropFirst(), fixture: fixture)
             }
         }
