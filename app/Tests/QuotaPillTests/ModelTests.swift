@@ -41,6 +41,26 @@ struct ModelTests {
         #expect(segments.map(\.glyph) == [.empty, .lasts])
     }
 
+    @Test func aMalformedCodexWindowLeavesTheClaudeCodeReadingIntact() throws {
+        let json = #"""
+        [
+          {"harness": "claude", "name": "Claude Code", "status": "ok", "dataAsOf": "2026-10-10T02:59:00Z",
+           "windows": [{"id": "five_hour", "label": "5h", "windowMinutes": 300, "usedPct": 45, "resetsAt": "2026-10-10T05:10:00Z"}]},
+          {"harness": "codex", "name": "Codex", "status": "ok", "dataAsOf": "2026-10-10T02:58:00Z",
+           "windows": [{"id": "primary", "label": "5h", "windowMinutes": 300.5, "usedPct": 12},
+                       {"id": "secondary", "label": "Week", "windowMinutes": 10080, "usedPct": "22"}]}
+        ]
+        """#
+        let reports = try Collector.decoder.decode([HarnessReport].self, from: Data(json.utf8))
+        #expect(reports.map(\.harness) == ["claude", "codex"])
+        #expect(reports[1].windows.map(\.id) == ["primary"])
+        #expect(reports[1].windows.first?.windowMinutes == nil)
+        let now = try Date("2026-10-10T03:00:00Z", strategy: .iso8601)
+        let segments = Bar.segments(Status.tools(reports: reports, now: now, lastAttempt: now))
+        #expect(segments[0] == BarSegment(tool: .claude, glyph: .lasts, text: "45%"))
+        #expect(segments[1] == BarSegment(tool: .codex, glyph: .empty, text: "–"))
+    }
+
     @Test func windowsWithoutALengthAreNotShownAsALimit() throws {
         let json = #"""
         {"harness": "claude", "name": "Claude Code", "status": "ok", "dataAsOf": "2026-10-10T02:59:00Z",

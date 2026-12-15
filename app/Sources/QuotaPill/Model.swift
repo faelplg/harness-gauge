@@ -19,6 +19,34 @@ struct QuotaWindow: Decodable, Identifiable, Equatable {
     let windowMinutes: Int?
 }
 
+extension QuotaWindow {
+    private enum CodingKeys: String, CodingKey {
+        case id, label, usedPct, creditBalance, resetsAt, detail, windowMinutes
+    }
+
+    /// A malformed length (such as 300.5) is dropped, not fatal: the window
+    /// then has no known limit, and the rest of the report still decodes.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        label = (try? c.decodeIfPresent(String.self, forKey: .label)) ?? id
+        usedPct = try c.decodeIfPresent(Double.self, forKey: .usedPct)
+        creditBalance = try? c.decodeIfPresent(Bool.self, forKey: .creditBalance)
+        resetsAt = try? c.decodeIfPresent(Date.self, forKey: .resetsAt)
+        detail = try? c.decodeIfPresent(String.self, forKey: .detail)
+        windowMinutes = try? c.decodeIfPresent(Int.self, forKey: .windowMinutes)
+    }
+}
+
+/// Decodes an element, or nil when it is malformed, so one bad element does not reject its array.
+private struct Lossy<Element: Decodable>: Decodable {
+    let value: Element?
+
+    init(from decoder: Decoder) throws {
+        value = try? Element(from: decoder)
+    }
+}
+
 struct HarnessReport: Decodable, Identifiable, Equatable {
     let harness: String
     let name: String
@@ -35,6 +63,26 @@ struct HarnessReport: Decodable, Identifiable, Equatable {
     var worstPct: Double? {
         guard status == .ok else { return nil }
         return windows.filter { $0.creditBalance != true }.compactMap(\.usedPct).max()
+    }
+}
+
+extension HarnessReport {
+    private enum CodingKeys: String, CodingKey {
+        case harness, name, status, plan, windows, message, dataAsOf, staleAge
+    }
+
+    /// A malformed window is skipped instead of failing the report, and with it
+    /// the whole collector run.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        harness = try c.decode(String.self, forKey: .harness)
+        name = try c.decode(String.self, forKey: .name)
+        status = try c.decode(ReportStatus.self, forKey: .status)
+        plan = try? c.decodeIfPresent(String.self, forKey: .plan)
+        windows = (try c.decodeIfPresent([Lossy<QuotaWindow>].self, forKey: .windows) ?? []).compactMap(\.value)
+        message = try? c.decodeIfPresent(String.self, forKey: .message)
+        dataAsOf = try? c.decodeIfPresent(Date.self, forKey: .dataAsOf)
+        staleAge = try? c.decodeIfPresent(String.self, forKey: .staleAge)
     }
 }
 
@@ -74,6 +122,9 @@ enum Format {
     static func resetsIn(_ date: Date, now: Date) -> String {
         "resets in \(duration(minutes: minutes(from: now, to: date)))"
     }
+
+    /// Said instead of "resets in …" when the source reports no reset time.
+    static let resetUnknown = "reset time unknown"
 
     /// "resets in 2 h 10 min".
     static func spokenResetsIn(_ date: Date, now: Date) -> String {
