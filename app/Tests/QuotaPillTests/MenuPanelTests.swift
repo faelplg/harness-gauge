@@ -64,7 +64,8 @@ struct MenuPanelControllerTests {
         // Deliver sizes explicitly so SwiftUI layout cannot supply one before the test does.
         panel.contentView = probe
         panel.makeFirstResponder(probe)
-        panel.ringState = { [controller] in controller.model.showsFocusRing }
+        // Captures the model only: the controller owns the panel, so capturing it would leak both.
+        panel.ringState = { [model = controller.model] in model.showsFocusRing }
     }
 
     @Test func appliesAMeasurementReceivedWhileHiddenBeforeShowing() {
