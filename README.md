@@ -2,7 +2,7 @@
 
 A macOS menu bar item that shows how much of your Claude Code and Codex quotas you have used.
 
-The item shows each tool's vendor logo, a state glyph and the 5-hour limit in whole %, always Claude Code first, then Codex. A Codex account without a 5-hour limit shows its weekly limit in the same place. The glyph shape carries the state: a circle with a check lasts until reset, a triangle with `!` runs out before reset (from 80% for now), and a square with `×` means the limit is reached. Data states use a neutral colour: a dashed clock for old data and a diamond with `!` for an error, each with `–` instead of a %; three dots while loading, with no `–`; and a gauge outline with `–` when one tool has no usage. When neither tool has usage, the item is a single gauge outline with no `–`. A limit without a reset time says "reset time unknown" in the panel. When a threshold is crossed, macOS shows one notification per threshold in each reset cycle, titled with the state glyph and harness (`▲ Claude Code`), with a body such as `Claude Code at 82% · resets in 2h 10m`.
+The item shows each tool's vendor logo, a state glyph and the 5-hour limit in whole %, always Claude Code first, then Codex. A Codex account without a 5-hour limit shows its weekly limit in the same place. The glyph shape carries the state: a circle with a check lasts until reset, a triangle with `!` runs out before reset, and a square with `×` means the limit is reached. The state comes from the pace of recent readings: a least-squares line over the last hour (5-hour limit) or day (weekly limit), projected to the reset. With fewer than 3 readings or under 15 minutes of data it follows the plain % instead (attention from 80%). A change between lasting and running out waits for a second reading that agrees, while 100% shows at once. Each panel row says why, for example "At this pace it runs out in ~1h 17m · resets in 2h 10m", and its meter shows the projection up to the track end, with an end mark when it passes 100%. Data states use a neutral colour: a dashed clock for old data and a diamond with `!` for an error, each with `–` instead of a %; three dots while loading, with no `–`; and a gauge outline with `–` when one tool has no usage. When neither tool has usage, the item is a single gauge outline with no `–`. A limit without a reset time says "reset time unknown" in the panel. When a threshold is crossed, macOS shows one notification per threshold in each reset cycle, titled with the state glyph and harness (`▲ Claude Code`), with a body such as `Claude Code at 82% · resets in 2h 10m`.
 
 Claude Code and Codex readings are old after more than 30 minutes without a new one, checked again as time passes. The item then shows the old-data glyph and `–`, and the panel keeps the last percentages with their age, marked as not current. Old readings still trigger alerts because usage can only rise until the window resets.
 
@@ -83,7 +83,7 @@ The Copilot, Antigravity and Cursor adapters stay in `src/adapters/` but are not
 Quota Pill has no server or telemetry. Its sources use the following local data and connections.
 
 - Codex and Claude Code usage is read from local files. The collector makes no network requests and reads no credentials.
-- Alert state and other caches are kept in `~/Library/Caches/quota-pill/` (or `$XDG_CACHE_HOME/quota-pill/`). The Claude Code snapshot always stays in `~/Library/Caches/quota-pill/`, because Claude Code and the pill's LaunchAgent do not share environment variables.
+- Alert state, the short reading history behind the pace (`history.json`, written only by full refreshes) and other caches are kept in `~/Library/Caches/quota-pill/` (or `$XDG_CACHE_HOME/quota-pill/`). The Claude Code snapshot always stays in `~/Library/Caches/quota-pill/`, because Claude Code and the pill's LaunchAgent do not share environment variables.
 
 ## Troubleshooting
 
@@ -103,7 +103,7 @@ bun run typecheck
 swift test --package-path app   # pill tests; needs Xcode (Command Line Tools alone do not find Swift Testing)
 ```
 
-`src/adapters/` contains one file per harness, and all adapters return the same shape (`HarnessReport` in `src/types.ts`). `src/cli.ts` combines everything into JSON and triggers alerts, while `src/alerts.ts` stores notification state in the cache folder.
+`src/adapters/` contains one file per harness, and all adapters return the same shape (`HarnessReport` in `src/types.ts`). `src/cli.ts` combines everything into JSON and triggers alerts, while `src/alerts.ts` stores notification state in the cache folder. `src/history.ts` keeps the recent readings per window and `src/pace.ts` turns them into each window's `pace`.
 
 The Claude Code plugin lives in `plugins/quota-pill/`, and the repository root is its marketplace. Its tests run with Claude Code's own test kit:
 
