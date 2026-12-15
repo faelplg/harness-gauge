@@ -7,12 +7,29 @@ let panelRadius: CGFloat = 12
 /// Focus identity of a limit row.
 private func rowID(_ tool: Tool, _ kind: LimitKind) -> String { "\(tool.rawValue)-\(kind.rawValue)" }
 
-/// What the live panel needs besides the store: the theme of the menu bar item
-/// and a counter that moves focus into the panel each time it opens.
+/// What the live panel needs besides the store: the theme of the menu bar item,
+/// a counter that moves focus into the panel each time it opens, and whether
+/// the focus ring is shown (AC-G14: after a click, only once the keyboard is used).
 @MainActor @Observable
 final class PanelModel {
     var theme = Theme(appearance: .light, increaseContrast: false)
     var openCount = 0
+    var showsFocusRing = true
+}
+
+/// A plain key, not `@Entry`: the macro plugin ships with Xcode only, and the
+/// Homebrew formula builds with the Command Line Tools.
+private struct ShowsFocusRingKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+extension EnvironmentValues {
+    /// False after a pointer open until Tab or an arrow key: focus still moves,
+    /// but no control draws its ring.
+    var showsFocusRing: Bool {
+        get { self[ShowsFocusRingKey.self] }
+        set { self[ShowsFocusRingKey.self] = newValue }
+    }
 }
 
 /// The live panel: reads the store and the clock, and draws `PanelContent`.
@@ -37,6 +54,7 @@ struct PanelView: View {
                 onRefresh: { store.refresh(force: true) }
             )
         }
+        .environment(\.showsFocusRing, model.showsFocusRing)
         .fixedSize()
         .onGeometryChange(for: CGSize.self, of: \.size) { onSize($0) }
     }
@@ -55,7 +73,7 @@ struct PanelContent: View {
     var animated = true
     var onRefresh: () -> Void = {}
 
-    private enum Focus: Hashable { case refresh, row(String) }
+    enum Focus: Hashable { case refresh, row(String) }
     @FocusState private var focus: Focus?
 
     private var nothingFound: Bool {
@@ -91,6 +109,21 @@ struct PanelContent: View {
             guard focusTrigger > 0 else { return }
             focus = firstRowID.map { .row($0) } ?? .refresh
         }
+        .onChange(of: firstRowID) { previous, first in
+            guard focusTrigger > 0,
+                  let moved = Self.focusWhenRowsArrive(previous: previous, first: first, focus: focus) else { return }
+            focus = moved
+        }
+    }
+
+    /// Opened while loading or failed, focus asked for Refresh: a SwiftUI
+    /// Button takes it only with keyboard navigation on, otherwise focus is
+    /// nowhere. When the first rows arrive, either way, focus moves to the
+    /// first row, so the first Tab shows the ring on a row (AC-G14). Focus
+    /// already on a row stays put. Returns nil for no change.
+    static func focusWhenRowsArrive(previous: String?, first: String?, focus: Focus?) -> Focus? {
+        guard previous == nil, let first, focus == nil || focus == .refresh else { return nil }
+        return .row(first)
     }
 
     private var firstRowID: String? {
@@ -115,7 +148,7 @@ struct PanelContent: View {
                     .foregroundStyle(theme.muted.color)
                     .captureRegion("updated", theme.muted)
             }
-            RefreshButton(theme: theme, isActive: isRefreshing, action: onRefresh)
+            RefreshButton(theme: theme, isActive: isRefreshing, isFocused: focus == .refresh, action: onRefresh)
                 .focused($focus, equals: .refresh)
         }
         .padding(.bottom, 8)
@@ -249,9 +282,14 @@ private struct ToolSection<FocusValue: Hashable>: View {
                 }
             }
             ForEach(PanelText.rows(status, now: now)) { row in
-                LimitRow(row: row, theme: theme)
+                // The system effect is disabled outside `.focusable()`, which
+                // reads it: inside LimitRow it did not reach, and the blue
+                // system ring drew instead of the custom one (AC-G14).
+                let id = focusValue(rowID(status.tool, row.kind))
+                LimitRow(row: row, theme: theme, isFocused: focus.wrappedValue == id)
                     .focusable()
-                    .focused(focus, equals: focusValue(rowID(status.tool, row.kind)))
+                    .focusEffectDisabled()
+                    .focused(focus, equals: id)
             }
         }
     }
@@ -292,8 +330,8 @@ private struct ToolSection<FocusValue: Hashable>: View {
 private struct LimitRow: View {
     let row: LimitRowModel
     let theme: Theme
-
-    @Environment(\.isFocused) private var isFocused
+    /// From the panel's focus state: `\.isFocused` read here stayed false.
+    let isFocused: Bool
 
     var body: some View {
         let tint = theme.tint(row.glyph)
@@ -325,12 +363,7 @@ private struct LimitRow: View {
         }
         .padding(.vertical, 6)
         .padding(.horizontal, 4)
-        .overlay(
-            RoundedRectangle(cornerRadius: 6)
-                .strokeBorder(theme.focus.color, lineWidth: 2)
-                .opacity(isFocused ? 1 : 0)
-        )
-        .focusEffectDisabled()
+        .focusRing(theme.focus, cornerRadius: 6, isFocused: isFocused)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.accessibilityLabel)
         .accessibilityValue(row.accessibilityValue)
@@ -446,13 +479,40 @@ private struct Hatch: View {
     }
 }
 
-private struct RefreshButton: View {
+/// The custom focus ring of the rows and the Refresh button: a 2 pt stroke in
+/// the theme's focus colour, drawn only while the control has focus and the
+/// ring is allowed (AC-G14: after a click, not until Tab or an arrow key).
+private struct FocusRing: ViewModifier {
+    let color: RGB
+    let cornerRadius: CGFloat
+    let outset: CGFloat
+    let isFocused: Bool
+
+    @Environment(\.showsFocusRing) private var showsFocusRing
+
+    func body(content: Content) -> some View {
+        content.overlay(
+            RoundedRectangle(cornerRadius: cornerRadius)
+                .strokeBorder(color.color, lineWidth: 2)
+                .padding(-outset)
+                .opacity(isFocused && showsFocusRing ? 1 : 0)
+        )
+    }
+}
+
+private extension View {
+    func focusRing(_ color: RGB, cornerRadius: CGFloat, outset: CGFloat = 0, isFocused: Bool) -> some View {
+        modifier(FocusRing(color: color, cornerRadius: cornerRadius, outset: outset, isFocused: isFocused))
+    }
+}
+
+struct RefreshButton: View {
     let theme: Theme
     let isActive: Bool
+    let isFocused: Bool
     let action: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.isFocused) private var isFocused
 
     var body: some View {
         Button(action: action) {
@@ -465,12 +525,7 @@ private struct RefreshButton: View {
                     RoundedRectangle(cornerRadius: 6)
                         .strokeBorder(theme.lineStrong.color, lineWidth: theme.increaseContrast ? 2 : 1)
                 )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .strokeBorder(theme.focus.color, lineWidth: 2)
-                        .padding(-3)
-                        .opacity(isFocused ? 1 : 0)
-                )
+                .focusRing(theme.focus, cornerRadius: 8, outset: 3, isFocused: isFocused)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)

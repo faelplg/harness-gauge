@@ -135,7 +135,7 @@ final class StatusItemController: NSObject {
         if NSApp.currentEvent?.type == .rightMouseUp {
             showMenu(from: sender)
         } else {
-            panel.toggle(below: sender)
+            panel.toggle(below: sender, origin: .current(item: sender))
         }
     }
 
