@@ -34,6 +34,8 @@ final class StatusItemController: NSObject {
         button.action = #selector(clicked(_:))
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         button.imagePosition = .imageOnly
+        // The image is drawn at its own size, never scaled to the button.
+        button.imageScaling = .scaleNone
         button.setAccessibilityLabel(Bar.accessibilityLabel)
         panel.onOpenChange = { [weak self] in self?.render() }
 
@@ -96,11 +98,23 @@ final class StatusItemController: NSObject {
     }
 
     /// Draws the item for the given statuses.
+    ///
+    /// The image is as tall as the real menu bar, and the item is exactly as
+    /// wide as the image. With a variable length, NSStatusBarButton added its
+    /// own 8 pt on each side (measured: 16 pt over the content on every
+    /// fixture), so two "100%" segments took 161 pt against the ~145 pt budget
+    /// (AC-G17). The design's 4 pt padding per side would still put that case
+    /// at 153 pt, so the item has no padding: the content is the item.
     func show(_ tools: [ToolStatus], now: Date) {
         guard let button = item.button else { return }
         let theme = theme
         let scale = button.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-        button.image = BarRenderer.image(Bar.segments(tools), theme: theme, highlighted: panel.isOpen, scale: scale)
+        let image = BarRenderer.image(
+            Bar.segments(tools), theme: theme, highlighted: panel.isOpen,
+            height: NSStatusBar.system.thickness, scale: scale
+        )
+        button.image = image
+        item.length = image.map { ceil($0.size.width) } ?? NSStatusItem.squareLength
         button.setAccessibilityValue(Bar.accessibilityValue(tools, now: now))
         if panel.model.theme != theme { panel.model.theme = theme }
     }

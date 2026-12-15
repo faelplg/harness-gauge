@@ -70,4 +70,25 @@ struct RenderTests {
         let width = BarRenderer.width(full, theme: Theme(appearance: .light, increaseContrast: false))
         #expect(width <= 145)
     }
+
+    /// AC-G14: the image is as tall as the menu bar it is given (the live item
+    /// passes NSStatusBar.system.thickness), with logo and glyph centred.
+    @Test func theItemImageIsAsTallAsTheBarWithContentCentred() throws {
+        let theme = Theme(appearance: .light, increaseContrast: false)
+        let segments = [BarSegment(tool: .claude, glyph: .reached, text: "100%")]
+        #expect(BarView.fixtureHeight == 22)
+        for height in [CGFloat(22), 24] {
+            let image = try #require(BarRenderer.image(segments, theme: theme, height: height, scale: 2))
+            #expect(image.size.height == height)
+            let background = theme.barBackgrounds[0]
+            let bitmap = try render(BarView(segments: segments, theme: theme, height: height).background(background.color))
+            #expect(bitmap.height == Int(height * 2))
+            for (start, size) in [(0, 16), (18, 14)] {
+                let box = bitmap.crop(x: start * 2, width: size * 2)
+                let rows = (0..<box.height).filter { y in (0..<box.width).contains { box.rgb(at: ($0, y)) != background } }
+                let top = Double(try #require(rows.first)), bottom = Double(box.height - 1 - (try #require(rows.last)))
+                #expect(abs(top - bottom) <= 2, "box at \(start) pt not centred in \(height) pt: \(top) above, \(bottom) below")
+            }
+        }
+    }
 }

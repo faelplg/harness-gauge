@@ -86,6 +86,8 @@ enum Captures {
         print("Each item is BarView, the view the live item draws, rendered over a flat menu bar colour, in every theme")
         print("(light, dark, each with Increase Contrast) and pressed (\"hl\": the bar foreground at \(Int(highlightAlpha * 100))% under the item,")
         print("a simulation of the macOS highlight while the panel is open; the pressed item draws its glyph in the bar foreground).")
+        print("The item is rendered as the live one draws it: \(Int(BarView.fixtureHeight)) pt tall (the measured menu bar thickness; the live")
+        print("item uses NSStatusBar.system.thickness) and no padding, since the status item is exactly as wide as its image.")
         print("All values are sampled from the rendered pixels, one row per segment (Claude Code, Codex, or the single empty glyph):")
         print("bg: the bar behind the item. %: the strongest pixel of the % (or the dash) vs bg, need 4.5.")
         print("logo: the strongest pixel of the logo box vs bg, need 3. glyph: the strongest pixel of the glyph box vs bg, need 3.")
@@ -107,13 +109,13 @@ enum Captures {
                         let name = "item-\(state)-\(theme.appearance.rawValue)\(suffix)-\(background.hex.dropFirst().lowercased())"
                             + (highlighted ? "-hl" : "")
                         let behind = highlighted ? theme.barForeground.rgb.over(background, alpha: highlightAlpha) : background
+                        // The item as drawn: fixture bar height, no padding (the item is its content).
                         let view = BarView(segments: segments, theme: theme, highlighted: highlighted)
-                            .padding(.horizontal, 8)
                             .background(behind.color)
                         let bitmap = try Bitmap(try write(view, to: dir.appendingPathComponent("\(name).png")))
                         let bg = bitmap.rgb(at: (1, 1))
                         // Each segment on its own: the state under test is often on the Codex segment.
-                        var x: CGFloat = 8
+                        var x: CGFloat = 0
                         for segment in segments {
                             let width = BarRenderer.width([segment], theme: theme, scale: scale)
                             defer { x += width + BarView.segmentGap }

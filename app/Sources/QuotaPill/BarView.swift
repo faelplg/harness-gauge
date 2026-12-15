@@ -15,9 +15,17 @@ struct BarView: View {
     static let segmentGap: CGFloat = 6
     /// Space between logo, glyph and % inside a segment.
     static let innerGap: CGFloat = 2
-    /// The item is as tall as the menu bar (AC-G14: 24 pt). The status button
-    /// takes the bar's thickness, and the image fills it, content centred.
-    static let height: CGFloat = 24
+    /// Height of renders that have no real menu bar (captures, tests): the bar
+    /// measured on a 14" MacBook Pro with a notch, macOS 26 (22 pt).
+    ///
+    /// AC-G14 says the item is 24 pt tall ("the menu bar height, per HIG"),
+    /// but the real bar is `NSStatusBar.system.thickness` (22 pt there), and a
+    /// 24 pt image made the status item taller than the bar. The live item
+    /// follows the real bar; see `StatusItemController.show`.
+    static let fixtureHeight: CGFloat = 22
+
+    /// The image height: the menu bar thickness. Logo and glyph stay centred.
+    var height: CGFloat = BarView.fixtureHeight
 
     var body: some View {
         HStack(spacing: Self.segmentGap) {
@@ -38,7 +46,7 @@ struct BarView: View {
                 }
             }
         }
-        .frame(height: Self.height)
+        .frame(height: height)
         .fixedSize()
     }
 
@@ -59,8 +67,11 @@ struct BarView: View {
 enum BarRenderer {
     /// The bar content as a non-template image (the glyph keeps its colour),
     /// drawn for the given appearance and screen scale.
-    static func image(_ segments: [BarSegment], theme: Theme, highlighted: Bool = false, scale: CGFloat) -> NSImage? {
-        let renderer = ImageRenderer(content: BarView(segments: segments, theme: theme, highlighted: highlighted))
+    static func image(
+        _ segments: [BarSegment], theme: Theme, highlighted: Bool = false,
+        height: CGFloat = BarView.fixtureHeight, scale: CGFloat
+    ) -> NSImage? {
+        let renderer = ImageRenderer(content: BarView(segments: segments, theme: theme, highlighted: highlighted, height: height))
         renderer.scale = scale
         guard let image = renderer.nsImage else { return nil }
         image.isTemplate = false

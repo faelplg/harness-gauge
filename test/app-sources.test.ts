@@ -154,6 +154,16 @@ describe("accessibility wiring (AC-G15)", () => {
     expect(structBody(logos, "LogoView")).toContain(".accessibilityHidden(true)");
   });
 
+  test("the live item is as tall as the real menu bar and exactly as wide as its image (AC-G14, AC-G17)", async () => {
+    const item = await Bun.file(join(sources, "StatusItem.swift")).text();
+    expect(item).toContain("height: NSStatusBar.system.thickness");
+    expect(item).toContain("item.length = image.map { ceil($0.size.width) }");
+    expect(item).toContain("button.imageScaling = .scaleNone");
+    const bar = await Bun.file(join(sources, "BarView.swift")).text();
+    expect(bar).toContain("static let fixtureHeight: CGFloat = 22");
+    expect(bar).not.toContain("CGFloat = 24");
+  });
+
   test("the menu bar item carries the fixed label and the per-tool value", async () => {
     const item = await Bun.file(join(sources, "StatusItem.swift")).text();
     expect(item).toContain("button.setAccessibilityLabel(Bar.accessibilityLabel)");
