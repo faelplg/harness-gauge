@@ -50,17 +50,17 @@ struct BarView: View {
         .fixedSize()
     }
 
-    static func foreground(_ theme: Theme) -> Paint { theme.barForeground }
+    nonisolated static func foreground(_ theme: Theme) -> Paint { theme.barForeground }
 
     /// The state colour, or the bar foreground while the item is highlighted
     /// (panel open): over the highlight some state colours fall under 3:1, and
     /// the shape already carries the state (CDO rule 2).
-    static func glyphColor(_ kind: GlyphKind, _ theme: Theme, highlighted: Bool = false) -> Paint {
+    nonisolated static func glyphColor(_ kind: GlyphKind, _ theme: Theme, highlighted: Bool = false) -> Paint {
         highlighted ? theme.barForeground : Paint(rgb: theme.tint(kind), alpha: 1)
     }
 
     /// The % is always the bar foreground, in every state.
-    static func textColor(for segment: BarSegment, _ theme: Theme) -> Paint { theme.barForeground }
+    nonisolated static func textColor(for segment: BarSegment, _ theme: Theme) -> Paint { theme.barForeground }
 }
 
 @MainActor

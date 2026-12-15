@@ -27,7 +27,8 @@ struct RenderTests {
                 let text = bitmap.crop(x: textStart, width: bitmap.width - textStart)
                 let ink = text.pixels.filter { $0 != background }
                 #expect(ink.count > 100, "no % pixels for \(kind) in \(theme.name)")
-                #expect(ink.allSatisfy(\.isNeutral), "% drawn in a colour for \(kind) in \(theme.name)")
+                let allNeutral = ink.allSatisfy { $0.isNeutral }
+                #expect(allNeutral, "% drawn in a colour for \(kind) in \(theme.name)")
                 let core = ink.map { $0.contrast(with: background) }.max() ?? 0
                 #expect(core >= 4.5, "% core \(core) for \(kind) in \(theme.name)")
             }
@@ -56,7 +57,8 @@ struct RenderTests {
                     let glyph = bitmap.crop(x: 18 * 2, width: 14 * 2)
                     let ink = glyph.pixels.filter { $0.contrast(with: behind) > 1.05 }
                     #expect(ink.count > 20, "no glyph for \(kind) on \(bar.hex) in \(theme.name)")
-                    #expect(ink.allSatisfy(\.isNeutral), "pressed glyph in a colour for \(kind) in \(theme.name)")
+                    let allNeutral = ink.allSatisfy { $0.isNeutral }
+                    #expect(allNeutral, "pressed glyph in a colour for \(kind) in \(theme.name)")
                     let core = ink.map { $0.contrast(with: behind) }.max() ?? 0
                     #expect(core >= 3, "pressed \(kind) core \(core) on \(bar.hex) in \(theme.name)")
                 }
