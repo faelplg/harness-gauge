@@ -73,12 +73,14 @@ export function sameCycle(a: number, b: number): boolean {
 }
 
 const isTime = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= EARLIEST_MS && v <= LATEST_MS;
+/** The collector's range for a %: anything outside is corrupt. */
+const isPct = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 100;
 const isState = (v: unknown): v is PaceState => typeof v === "string" && (STATES as readonly string[]).includes(v);
 
 function toReading(value: unknown): Reading | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const r = value as Record<string, unknown>;
-  if (!isTime(r.t) || !isTime(r.resetsAt) || typeof r.pct !== "number" || !Number.isFinite(r.pct) || r.pct < 0) return undefined;
+  if (!isTime(r.t) || !isTime(r.resetsAt) || !isPct(r.pct)) return undefined;
   return { t: r.t, pct: r.pct, resetsAt: r.resetsAt };
 }
 
@@ -154,8 +156,9 @@ export function addReading(readings: Reading[], reading: Reading, kind: LimitKin
 }
 
 /**
- * The window's reading, when it can feed a pace: a known limit with a % and a
- * reset time, stamped no further ahead than the clock skew allows. A window
+ * The window's reading, when it can feed a pace: a known limit with a % in
+ * 0-100 and a reset time, stamped no further ahead than the clock skew allows
+ * and no older than the history keeps (an old snapshot never re-enters). A window
  * the adapter zeroed because its reset passed has no reset time, so these
  * synthesized readings never enter the history.
  */
@@ -163,8 +166,8 @@ export function readingOf(report: HarnessReport, window: QuotaWindow, now: Date)
   if (window.creditBalance || window.usedPct === null || !limitKind(window.windowMinutes) || !window.resetsAt) return undefined;
   const t = (report.dataAsOf ?? now).getTime();
   const resetsAt = window.resetsAt.getTime();
-  if (!isTime(t) || !isTime(resetsAt) || !Number.isFinite(window.usedPct) || window.usedPct < 0) return undefined;
-  if (t > now.getTime() + MAX_CLOCK_SKEW_MS) return undefined;
+  if (!isTime(t) || !isTime(resetsAt) || !isPct(window.usedPct)) return undefined;
+  if (t > now.getTime() + MAX_CLOCK_SKEW_MS || t < now.getTime() - EXPIRE_AFTER_MS) return undefined;
   return { t, pct: window.usedPct, resetsAt };
 }
 

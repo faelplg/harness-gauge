@@ -113,6 +113,26 @@ describe("readings", () => {
     expect(readingsOf(record({}, [report(4, 32)]), "claude:five_hour")).toEqual([reading(4, 32)]);
   });
 
+  test("M3: a % outside 0-100 never enters the history", () => {
+    for (const pct of [-1, 100.5, 1e9, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(record({}, [report(-1, pct)])["claude:five_hour"]).toBeUndefined();
+    }
+    expect(readingsOf(record({}, [report(-1, 100)]), "claude:five_hour")).toEqual([reading(-1, 100)]);
+    expect(readingsOf(record({}, [report(-1, 0)]), "claude:five_hour")).toEqual([reading(-1, 0)]);
+  });
+
+  test("M3: a snapshot older than the retention never re-enters, even with a future reset", () => {
+    const old = report(-2 * 24 * 60, 30, { windows: [
+      { id: "seven_day", label: "Week", windowMinutes: 10080, usedPct: 30, resetsAt: new Date(at(5000)) },
+    ] });
+    expect(record({}, [old])).toEqual({});
+    const kept = { "claude:seven_day": { readings: [reading(-60, 29, at(5000))], decision: null } };
+    expect(record(kept, [old])).toEqual(kept);
+    // Just inside the retention it still counts.
+    const recent = report(-23 * 60, 30, { windows: [old.windows[0]!] });
+    expect(readingsOf(record({}, [recent]), "claude:seven_day")).toEqual([reading(-23 * 60, 30, at(5000))]);
+  });
+
   test("M3: windows not read for a day are dropped", () => {
     const old: History = {
       "codex:primary": { readings: [{ t: now.getTime() - EXPIRE_AFTER_MS - 60_000, pct: 5, resetsAt: reset }], decision: null },
@@ -151,7 +171,7 @@ describe("file", () => {
     await writeFile(path, JSON.stringify({
       "claude:five_hour": {
         readings: [
-          r(-5, 30, reset, { note: "x", nested: { a: 1 } }), r(-9, 25), r(-9, 99), r(-7, "x"), r(-6, -1), r(-4, 31, null),
+          r(-5, 30, reset, { note: "x", nested: { a: 1 } }), r(-9, 25), r(-9, 99), r(-7, "x"), r(-6, -1), r(-4, 31, null), r(-2, 1e9), r(-1.5, 100.01),
           { t: 5, pct: 1, resetsAt: reset }, { t: at(-3), pct: 1, resetsAt: 1e20 }, null, r(-20, 10, reset - 300 * 60_000),
         ],
         decision: { t: at(-5), state: "runsOut", raw: "lasts", runsOutAt: at(30), extra: true },
