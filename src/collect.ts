@@ -1,5 +1,6 @@
 import { claude } from "./adapters/claude.ts";
 import { codex } from "./adapters/codex.ts";
+import { formatAge } from "./state.ts";
 import { UnavailableError, type Adapter, type CollectOptions, type HarnessId, type HarnessReport } from "./types.ts";
 
 /**
@@ -10,7 +11,8 @@ import { UnavailableError, type Adapter, type CollectOptions, type HarnessId, ty
 export const adapters: Adapter[] = [claude, codex];
 
 const TIMEOUT_MS = 12_000;
-const STALE_AFTER_HOURS = 1;
+/** A reading counts as old after more than 30 minutes without a new one. Mirrored by Status.staleAfter in the app. */
+export const STALE_AFTER_MINUTES = 30;
 
 async function run(adapter: Adapter, now: Date, options: CollectOptions): Promise<HarnessReport> {
   const base = { harness: adapter.harness, name: adapter.name, short: adapter.short };
@@ -20,13 +22,12 @@ async function run(adapter: Adapter, now: Date, options: CollectOptions): Promis
     );
     const report = await Promise.race([adapter.collect(now, options), timeout]);
     if (report.status === "ok" && report.dataAsOf) {
-      const ageHours = (now.getTime() - report.dataAsOf.getTime()) / (60 * 60 * 1000);
-      if (!Number.isFinite(ageHours)) {
+      const ageMs = now.getTime() - report.dataAsOf.getTime();
+      if (!Number.isFinite(ageMs)) {
         throw new UnavailableError(`The recorded ${adapter.name} usage has an invalid timestamp.`);
       }
-      if (ageHours >= STALE_AFTER_HOURS) {
-        const staleAge = ageHours < 24 ? `${Math.floor(ageHours)}h` : `${Math.floor(ageHours / 24)}d`;
-        return { ...base, ...report, status: "stale", staleAge };
+      if (ageMs > STALE_AFTER_MINUTES * 60_000) {
+        return { ...base, ...report, status: "stale", staleAge: formatAge(ageMs) };
       }
     }
     return { ...base, ...report };

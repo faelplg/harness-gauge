@@ -3,6 +3,8 @@ export type HarnessId = "copilot" | "codex" | "claude" | "antigravity" | "cursor
 export interface QuotaWindow {
   id: string;
   label: string;
+  /** Length of the window in minutes (300 for 5 hours, 10080 for a week), when known. The app tells windows apart by this. */
+  windowMinutes?: number;
   /** 0-100, already clamped; null when the source has no limit. */
   usedPct: number | null;
   /** Prepaid credit balance: exclude from the headline and alerts; use neutral row colors. */

@@ -10,6 +10,12 @@ const LABELS: Record<string, string> = {
   spend_limit: "Spend limit",
 };
 
+/** Window lengths in minutes, so the app can tell the 5-hour and weekly limits apart by duration. */
+const MINUTES: Record<string, number> = {
+  five_hour: 300,
+  seven_day: 10080,
+};
+
 const ORDER = Object.keys(LABELS);
 
 const rank = (kind: string) => {
@@ -29,6 +35,7 @@ export function parseClaude(snapshot: RateLimitSnapshot, now: Date) {
       return {
         id: limit.kind,
         label: LABELS[limit.kind] ?? limit.kind,
+        windowMinutes: MINUTES[limit.kind],
         usedPct: expired ? 0 : clampPct(limit.percentUsed),
         resetsAt: expired ? undefined : resetsAt,
         detail: expired ? "reset since last use" : undefined,

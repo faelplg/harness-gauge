@@ -65,6 +65,7 @@ export function parseCodex(snapshot: CodexSnapshot, now: Date) {
     windows.push({
       id,
       label: windowLabel(raw.window_minutes),
+      windowMinutes: typeof raw.window_minutes === "number" && raw.window_minutes > 0 ? raw.window_minutes : undefined,
       usedPct: expired ? 0 : clampPct(usedPct),
       resetsAt: expired ? undefined : resetsAt,
       detail: expired ? "reset since last use" : undefined,
