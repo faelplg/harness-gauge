@@ -309,12 +309,14 @@ private struct LimitRow: View {
                     .foregroundStyle(theme.text.color)
                     .captureRegion("\(row.accessibilityLabel): %", theme.text)
             }
-            Meter(fraction: row.fraction, color: tint, hatched: row.isOld, theme: theme)
+            Meter(fraction: row.fraction, color: tint, hatched: row.isOld, projection: row.projection, theme: theme)
                 .padding(.leading, 20)
                 .padding(.trailing, 6)
+            // Pending and early reasons run to two lines; they wrap, never truncate.
             Text(row.reason)
                 .font(Typography.secondary)
                 .foregroundStyle(theme.muted.color)
+                .fixedSize(horizontal: false, vertical: true)
                 .captureRegion("\(row.accessibilityLabel): reason", theme.muted)
                 .padding(.leading, 20)
         }
@@ -332,30 +334,59 @@ private struct LimitRow: View {
     }
 }
 
-/// Where the meter's fill ends on a track of a given width. Nothing is ever
-/// placed outside the track.
+/// Where the meter draws its parts on a track of a given width (AC-G21): the
+/// fill, the dashed projection from the fill to the projected % capped at the
+/// track end, and the end mark when the projection passes 100%. Fill and
+/// projection never pass the track; the end mark sits inside its last points,
+/// standing `markOverhang` above and below it like the prototype's mark.
 struct MeterGeometry: Equatable {
-    let fill: CGFloat
+    static let height: CGFloat = 8
+    static let markWidth: CGFloat = 3
+    static let markOverhang: CGFloat = 3
 
-    init(fraction: Double, width: CGFloat) {
-        fill = CGFloat(min(1, max(0, fraction.isFinite ? fraction : 0))) * width
+    let width: CGFloat
+    let fill: CGFloat
+    /// The dashed projected segment; nil when the projection does not pass the fill.
+    let projection: ClosedRange<CGFloat>?
+    /// The end mark, in track coordinates; nil unless the projection passes 100%.
+    let endMark: CGRect?
+
+    init(fraction: Double, projection: Double? = nil, width: CGFloat) {
+        func clamped(_ value: Double) -> CGFloat { CGFloat(min(1, max(0, value.isFinite ? value : 0))) * width }
+        self.width = width
+        fill = clamped(fraction)
+        if let projection, projection.isFinite, clamped(projection) > fill {
+            self.projection = fill...clamped(projection)
+        } else {
+            self.projection = nil
+        }
+        if let projection, projection.isFinite, projection > 1 {
+            endMark = CGRect(
+                x: width - Self.markWidth, y: -Self.markOverhang,
+                width: Self.markWidth, height: Self.height + 2 * Self.markOverhang
+            )
+        } else {
+            endMark = nil
+        }
     }
 }
 
-/// An 8 pt track with a fill in the state colour. Old readings draw a neutral
-/// hatched fill. Hidden from VoiceOver: the row value carries the numbers.
+/// An 8 pt track with a fill in the state colour, a dashed projected segment
+/// up to the projected % (capped at the track end) and, when the projection
+/// passes 100%, a vertical end mark in the same colour. Old readings draw a
+/// neutral hatched fill and no projection. Hidden from VoiceOver: the row value
+/// carries the numbers.
 struct Meter: View {
     let fraction: Double
     let color: RGB
     var hatched = false
-    /// Projected fraction at reset, for the pace forecast of slice 3b. Slice 3a
-    /// never passes one and draws no projected segment.
+    /// Projected fraction at reset, uncapped (from the pace forecast).
     var projection: Double? = nil
     let theme: Theme
 
     var body: some View {
         GeometryReader { proxy in
-            let geometry = MeterGeometry(fraction: fraction, width: proxy.size.width)
+            let geometry = MeterGeometry(fraction: fraction, projection: hatched ? nil : projection, width: proxy.size.width)
             ZStack(alignment: .leading) {
                 Capsule().fill(theme.line.color)
                 if hatched {
@@ -365,10 +396,32 @@ struct Meter: View {
                 } else {
                     Capsule().fill(color.color).frame(width: geometry.fill)
                 }
+                if let segment = geometry.projection {
+                    UnevenRoundedRectangle(bottomTrailingRadius: 4, topTrailingRadius: 4)
+                        .strokeBorder(color.color, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2]))
+                        .frame(width: segment.upperBound - segment.lowerBound)
+                        .offset(x: segment.lowerBound)
+                }
                 Capsule().strokeBorder(theme.lineStrong.color, lineWidth: 1)
             }
+            .overlay(alignment: .topLeading) {
+                if let mark = geometry.endMark {
+                    // A 1 pt ring in the surface colour on its left, top and bottom
+                    // keeps the mark apart from the dashed segment it ends.
+                    ZStack(alignment: .topLeading) {
+                        Rectangle()
+                            .fill(theme.surface.color)
+                            .frame(width: mark.width + 1, height: mark.height + 2)
+                            .offset(x: mark.minX - 1, y: mark.minY - 1)
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(color.color)
+                            .frame(width: mark.width, height: mark.height)
+                            .offset(x: mark.minX, y: mark.minY)
+                    }
+                }
+            }
         }
-        .frame(height: 8)
+        .frame(height: MeterGeometry.height)
         .accessibilityHidden(true)
     }
 }

@@ -6,20 +6,34 @@ import Testing
 enum Fixture {
     static let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-    static func window(_ id: String, minutes: Int?, pct: Double?, resetIn: Double? = 130) -> [String: Any] {
+    static func window(
+        _ id: String, minutes: Int?, pct: Double?, resetIn: Double? = 130, pace: [String: Any]? = nil
+    ) -> [String: Any] {
         var window: [String: Any] = ["id": id, "label": id]
         if let minutes { window["windowMinutes"] = minutes }
         if let pct { window["usedPct"] = pct }
         if let resetIn { window["resetsAt"] = now.addingTimeInterval(resetIn * 60).timeIntervalSinceReferenceDate }
+        if let pace { window["pace"] = pace }
         return window
     }
 
-    static func fiveHour(_ pct: Double, resetIn: Double = 130) -> [String: Any] {
-        window("five_hour", minutes: 300, pct: pct, resetIn: resetIn)
+    static func fiveHour(_ pct: Double, resetIn: Double = 130, pace: [String: Any]? = nil) -> [String: Any] {
+        window("five_hour", minutes: 300, pct: pct, resetIn: resetIn, pace: pace)
     }
 
-    static func weekly(_ pct: Double, resetIn: Double = 7320) -> [String: Any] {
-        window("seven_day", minutes: 10080, pct: pct, resetIn: resetIn)
+    static func weekly(_ pct: Double, resetIn: Double = 7320, pace: [String: Any]? = nil) -> [String: Any] {
+        window("seven_day", minutes: 10080, pct: pct, resetIn: resetIn, pace: pace)
+    }
+
+    /// The collector's pace for a window, as src/pace.ts writes it.
+    static func pace(
+        _ state: String, basis: String = "pace", projected: Double? = nil, runsOutIn: Double? = nil, pending: String? = nil
+    ) -> [String: Any] {
+        var pace: [String: Any] = ["state": state, "basis": basis]
+        pace["projectedPct"] = projected ?? NSNull()
+        pace["runsOutAt"] = runsOutIn.map { now.addingTimeInterval($0 * 60).timeIntervalSinceReferenceDate } ?? NSNull()
+        pace["pending"] = pending ?? NSNull()
+        return pace
     }
 
     static func report(
@@ -222,10 +236,10 @@ struct StatusTests {
         #expect(PanelText.updated(lastUpdated: now, isLoading: true, now: now) == "Refreshing…")
     }
 
-    @Test func reasonLinesMakeNoPaceClaimInThisSlice() throws {
+    @Test func withoutAForecastTheReasonGivesThePlainPercent() throws {
         let tools = Fixture.tools([try Fixture.report(windows: [Fixture.fiveHour(45), Fixture.weekly(85, resetIn: 65)])])
         let reasons = PanelText.rows(tools[0], now: now).map(\.reason)
-        #expect(reasons == ["45% used · resets in 2h 10m", "85% used · resets in 1h 05m"])
+        #expect(reasons == ["45% used · resets in 2h 10m", "Already at 85% · resets in 1h 05m"])
         #expect(reasons.allSatisfy { !$0.contains("pace") && !$0.contains("runs out in") })
     }
 
