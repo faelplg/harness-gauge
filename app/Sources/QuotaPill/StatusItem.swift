@@ -1,0 +1,110 @@
+import AppKit
+import Observation
+import SwiftUI
+
+/// The menu bar item and its panel.
+///
+/// Why AppKit `NSStatusItem` + an opaque `NSPanel` instead of SwiftUI
+/// `MenuBarExtra`: a MenuBarExtra label is flattened to a template image, so
+/// the coloured state glyph would be lost; its `.window` style draws a system
+/// material behind the content, which breaks the opaque panel (AC-G20); and it
+/// exposes no hook for the item's accessibilityValue (AC-G15), returning focus
+/// to the item on Esc (AC-G14) or following the item's effectiveAppearance
+/// (AC-G16). To the user it looks and behaves like a MenuBarExtra.
+@MainActor
+final class StatusItemController: NSObject {
+    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    private let store: QuotaStore
+    private let panel: MenuPanelController
+    private var appearanceObservation: NSKeyValueObservation?
+    private var timer: Timer?
+    private var contrastObserver: NSObjectProtocol?
+    /// Set when something other than the store drives the item (the --measure check).
+    var frozen = false
+
+    init(store: QuotaStore) {
+        self.store = store
+        panel = MenuPanelController(store: store)
+        super.init()
+        guard let button = item.button else { return }
+        button.target = self
+        button.action = #selector(clicked(_:))
+        button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        button.imagePosition = .imageOnly
+        button.setAccessibilityLabel(Bar.accessibilityLabel)
+
+        appearanceObservation = button.observe(\.effectiveAppearance) { [weak self] _, _ in
+            Task { @MainActor in self?.render() }
+        }
+        contrastObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.render() }
+        }
+        // Ages move with the clock, so an idle reading turns old on screen.
+        timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.render() }
+        }
+        observeStore()
+    }
+
+    var theme: Theme {
+        Theme(
+            appearance: item.button.map { Appearance($0.effectiveAppearance) } ?? .light,
+            increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        )
+    }
+
+    private func observeStore() {
+        withObservationTracking {
+            render()
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeStore() }
+        }
+    }
+
+    func render() {
+        guard !frozen else { return }
+        let now = Date()
+        show(Status.tools(
+            reports: store.reports, now: now, isLoading: store.isLoading,
+            failure: store.failure, lastAttempt: store.lastAttempt
+        ), now: now)
+    }
+
+    /// Draws the item for the given statuses.
+    func show(_ tools: [ToolStatus], now: Date) {
+        guard let button = item.button else { return }
+        let theme = theme
+        let scale = button.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        button.image = BarRenderer.image(Bar.segments(tools), theme: theme, scale: scale)
+        button.setAccessibilityValue(Bar.accessibilityValue(tools, now: now))
+        if panel.model.theme != theme { panel.model.theme = theme }
+    }
+
+    @objc private func clicked(_ sender: NSStatusBarButton) {
+        if NSApp.currentEvent?.type == .rightMouseUp {
+            showMenu(from: sender)
+        } else {
+            panel.toggle(below: sender)
+        }
+    }
+
+    /// Right-click (or Control-click): Refresh now and Quit.
+    private func showMenu(from button: NSStatusBarButton) {
+        panel.close(returnFocus: false)
+        let menu = NSMenu()
+        let refresh = NSMenuItem(title: "Refresh Now", action: #selector(refreshNow), keyEquivalent: "")
+        refresh.target = self
+        menu.addItem(refresh)
+        menu.addItem(.separator())
+        let quit = NSMenuItem(title: "Quit Harness Gauge", action: #selector(quit), keyEquivalent: "")
+        quit.target = self
+        menu.addItem(quit)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 4), in: button)
+    }
+
+    @objc private func refreshNow() { store.refresh(force: true) }
+
+    @objc private func quit() { NSApp.terminate(nil) }
+}

@@ -3,18 +3,16 @@ import AppKit
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let store = QuotaStore()
-    private var controller: PanelController?
+    private var controller: StatusItemController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let controller = PanelController(store: store)
-        controller.show()
-        self.controller = controller
+        controller = StatusItemController(store: store)
         store.start()
     }
 }
 
 #if DEBUG
-// Debug builds only: render the pill captures and exit, without starting the app.
+// Debug builds only: render the captures from fixtures and exit, without starting the app.
 if CommandLine.arguments.contains("--render-captures") {
     exit(MainActor.assumeIsolated { Captures.run(CommandLine.arguments) })
 }
@@ -22,8 +20,19 @@ if CommandLine.arguments.contains("--render-captures") {
 
 MainActor.assumeIsolated {
     let app = NSApplication.shared
+    #if DEBUG
+    // Debug builds only: measure the item on the real menu bar from fixtures, print and exit.
+    if CommandLine.arguments.contains("--measure") {
+        let measure = Measure(arguments: CommandLine.arguments)
+        app.delegate = measure
+        app.setActivationPolicy(.accessory)
+        app.run()
+    }
+    #endif
     let delegate = AppDelegate()
     app.delegate = delegate
+    // A menu bar app: no Dock icon and no app menu. The binary has no
+    // Info.plist, so this replaces LSUIElement.
     app.setActivationPolicy(.accessory)
     app.run()
 }
