@@ -86,21 +86,20 @@ enum Captures {
         print("Each item is BarView, the view the live item draws, rendered over a flat menu bar colour, in every theme")
         print("(light, dark, each with Increase Contrast) and pressed (\"hl\": the bar foreground at \(Int(highlightAlpha * 100))% under the item,")
         print("a simulation of the macOS highlight while the panel is open; the pressed item draws its glyph in the bar foreground).")
-        print("All values in this table are sampled from the rendered pixels of the first tool segment:")
+        print("All values are sampled from the rendered pixels, one row per segment (Claude Code, Codex, or the single empty glyph):")
         print("bg: the bar behind the item. %: the strongest pixel of the % (or the dash) vs bg, need 4.5.")
         print("logo: the strongest pixel of the logo box vs bg, need 3. glyph: the strongest pixel of the glyph box vs bg, need 3.")
         print("A region with no foreground pixels FAILS (\"missing\"). Loading has no % by design.\n")
-        print("| capture | bg | % | logo | glyph | pass |")
-        print("| --- | --- | --- | --- | --- | --- |")
+        print("| capture | segment | bg | % | logo | glyph | pass |")
+        print("| --- | --- | --- | --- | --- | --- | --- |")
         var pass = true
         for (state, scenarioName) in barStates {
             guard let scenario = fixture.scenarios.first(where: { $0.name == scenarioName }) else {
-                print("| \(state) | missing fixture \(scenarioName) | | | | NO |")
+                print("| \(state) | | missing fixture \(scenarioName) | | | | NO |")
                 pass = false
                 continue
             }
             let segments = Bar.segments(scenario.tools(now: fixture.now))
-            guard let first = segments.first else { continue }
             for theme in Theme.all {
                 for background in theme.barBackgrounds {
                     for highlighted in [false, true] {
@@ -113,25 +112,31 @@ enum Captures {
                             .background(behind.color)
                         let bitmap = try Bitmap(try write(view, to: dir.appendingPathComponent("\(name).png")))
                         let bg = bitmap.rgb(at: (1, 1))
-                        let region = { (start: CGFloat, width: CGFloat) -> Double? in
-                            bitmap.crop(x: Int((8 + start) * scale), width: Int(width * scale))
-                                .strongestContrast(against: bg, minimumPixels: 8)
+                        // Each segment on its own: the state under test is often on the Codex segment.
+                        var x: CGFloat = 8
+                        for segment in segments {
+                            let width = BarRenderer.width([segment], theme: theme, scale: scale)
+                            defer { x += width + BarView.segmentGap }
+                            let region = { (start: CGFloat, length: CGFloat) -> Double? in
+                                bitmap.crop(x: Int((x + start) * scale), width: Int(length * scale))
+                                    .strongestContrast(against: bg, minimumPixels: 8)
+                            }
+                            let glyphStart: CGFloat = segment.tool == nil ? 0 : 16 + BarView.innerGap
+                            let textStart = glyphStart + 14 + BarView.innerGap
+                            func cell(_ value: Double?, need: Double, expected: Bool) -> (String, Bool) {
+                                guard expected else { return ("n/a", true) }
+                                guard let value else { return ("missing", false) }
+                                return (fmt(value), value >= need)
+                            }
+                            let (textCell, textOK) = cell(
+                                segment.text == nil ? nil : region(textStart, width - textStart), need: 4.5, expected: segment.text != nil)
+                            let (logoCell, logoOK) = cell(
+                                segment.tool == nil ? nil : region(0, 16), need: 3, expected: segment.tool != nil)
+                            let (glyphCell, glyphOK) = cell(region(glyphStart, 14), need: 3, expected: true)
+                            let ok = textOK && logoOK && glyphOK
+                            pass = pass && ok
+                            print("| \(name) | \(segment.tool?.name ?? "single") \(segment.glyph.rawValue) | \(bg.hex) | \(textCell) | \(logoCell) | \(glyphCell) | \(ok ? "yes" : "NO") |")
                         }
-                        let logo = first.tool == nil ? nil : region(0, 16)
-                        let glyphStart: CGFloat = first.tool == nil ? 0 : 18
-                        let glyph = region(glyphStart, 14)
-                        let text = first.text == nil ? nil : region(glyphStart + 16, 24)
-                        func cell(_ value: Double?, need: Double, expected: Bool) -> (String, Bool) {
-                            guard expected else { return ("n/a", true) }
-                            guard let value else { return ("missing", false) }
-                            return (fmt(value), value >= need)
-                        }
-                        let (textCell, textOK) = cell(text, need: 4.5, expected: first.text != nil)
-                        let (logoCell, logoOK) = cell(logo, need: 3, expected: first.tool != nil)
-                        let (glyphCell, glyphOK) = cell(glyph, need: 3, expected: true)
-                        let ok = textOK && logoOK && glyphOK
-                        pass = pass && ok
-                        print("| \(name) | \(bg.hex) | \(textCell) | \(logoCell) | \(glyphCell) | \(ok ? "yes" : "NO") |")
                     }
                 }
             }
@@ -266,47 +271,65 @@ enum Captures {
         print("\n## Panel (AC-G11, AC-G12, AC-G18, AC-G20)\n")
         print("Each panel is PanelContent, the view the live panel draws, rendered alone (no window, no desktop).")
         print("surface: sampled from the rendered pixels, compared with the token hex (AC-G20).")
-        print("text (sampled): for each text colour (text, muted, accent), the rendered pixels of that colour (within 3/255),")
-        print("vs the sampled surface; a colour with fewer than 20 pixels is \"missing\" and FAILS. Need 4.5.")
+        print("text regions (sampled): every text of the panel publishes its frame and the colour it must use; in each frame,")
+        print("the pixels of that colour (within 3/255) vs the sampled surface, need 4.5. A region with fewer than 8 such pixels is")
+        print("\"missing\", and a row without its label, % or reason (or a tool without its name) is \"not drawn\"; both FAIL.")
         print("non-text min (computed): glyph, meter, track edge and focus constants vs the sampled surface. Need 3.\n")
-        print("| capture | surface (sampled) | token | equal | text (sampled) | non-text min (computed) | pass |")
-        print("| --- | --- | --- | --- | --- | --- | --- |")
+        print("| capture | surface (sampled) | token | equal | regions | weakest region | failures | non-text min (computed) | pass |")
+        print("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
         var pass = true
         for scenario in fixture.scenarios {
             for theme in Theme.all where !theme.increaseContrast || scenario.name == increaseContrastScenario {
                 let suffix = theme.appearance.rawValue + (theme.increaseContrast ? "-increase-contrast" : "")
                 let name = "panel-\(scenario.name)-\(suffix)"
+                let tools = scenario.tools(now: fixture.now)
+                let sink = RegionSink()
                 let view = PanelContent(
-                    tools: scenario.tools(now: fixture.now),
+                    tools: tools,
                     updated: PanelText.updated(lastUpdated: scenario.lastUpdated, isLoading: scenario.loading ?? false, now: fixture.now),
                     now: fixture.now, theme: theme, isRefreshing: scenario.loading ?? false, animated: false
                 )
                 .padding(12)
                 .background(Color(white: theme.appearance == .dark ? 0.1 : 0.85))
+                .overlayPreferenceValue(CaptureRegionKey.self) { regions in
+                    GeometryReader { proxy in
+                        let _ = sink.record(regions.map { ($0.id, $0.color, proxy[$0.bounds]) })
+                        Color.clear
+                    }
+                }
                 let bitmap = try Bitmap(try write(view, to: dir.appendingPathComponent("\(name).png")))
                 // Inside the panel's left padding, below the rounded corner.
                 let surface = bitmap.rgb(at: (Int((12 + 6) * scale), Int((12 + 40) * scale)))
                 let equal = surface.hex == theme.surface.hex
-                // Text as drawn: the pixels of each text colour, found in the capture.
-                var roles: [String] = []
-                var textMin = Double.infinity
-                var textOK = true
-                for (role, color) in theme.textColors {
-                    let found = bitmap.pixels(near: color, tolerance: 3)
-                    guard found.count >= 20 else {
-                        roles.append("\(role) missing")
-                        textOK = false
+                // Every text region on its own, in the colour it must be drawn in.
+                var failures: [String] = []
+                var weakest: (id: String, ratio: Double)?
+                for (id, color, rect) in sink.regions {
+                    let found = bitmap.crop(rect.applying(CGAffineTransform(scaleX: scale, y: scale)))
+                        .pixels(near: color, tolerance: 3)
+                    guard found.count >= 8 else {
+                        failures.append("\(id) missing")
                         continue
                     }
                     let ratio = found.map { $0.contrast(with: surface) }.min() ?? 0
-                    textMin = min(textMin, ratio)
-                    roles.append("\(role) \(fmt(ratio))")
+                    if ratio < 4.5 { failures.append("\(id) \(fmt(ratio))") }
+                    if weakest.map({ ratio < $0.ratio }) ?? true { weakest = (id, ratio) }
                 }
-                textOK = textOK && textMin >= 4.5
+                // Each row must publish its label, % and reason, and each tool its name.
+                let ids = Set(sink.regions.map(\.0))
+                var expected = ["title"]
+                for status in tools where !tools.allSatisfy({ if case .notFound = $0.data { true } else { false } }) {
+                    expected.append("\(status.tool.name) name")
+                    for row in PanelText.rows(status, now: fixture.now) {
+                        expected += ["label", "%", "reason"].map { "\(row.accessibilityLabel): \($0)" }
+                    }
+                }
+                failures += expected.filter { !ids.contains($0) }.map { "\($0) not drawn" }
                 let nonText = theme.nonTextColors.map { $0.rgb.contrast(with: surface) }.min() ?? 0
-                let ok = equal && textOK && nonText >= 3
+                let ok = equal && failures.isEmpty && nonText >= 3
                 pass = pass && ok
-                print("| \(name) | \(surface.hex) | \(theme.surface.hex) | \(equal ? "yes" : "NO") | \(roles.joined(separator: ", ")) | \(fmt(nonText)) | \(ok ? "yes" : "NO") |")
+                let weakestCell = weakest.map { "\(fmt($0.ratio)) (\($0.id))" } ?? "none"
+                print("| \(name) | \(surface.hex) | \(theme.surface.hex) | \(equal ? "yes" : "NO") | \(sink.regions.count) | \(weakestCell) | \(failures.isEmpty ? "-" : failures.joined(separator: "; ")) | \(fmt(nonText)) | \(ok ? "yes" : "NO") |")
             }
         }
         return pass
@@ -433,6 +456,15 @@ private struct NotificationPreview: View {
         }
         .padding(16)
         .background(Color.white)
+    }
+}
+/// Collects the panel's text regions while ImageRenderer lays the panel out.
+@MainActor
+private final class RegionSink {
+    private(set) var regions: [(String, RGB, CGRect)] = []
+
+    func record(_ regions: [(String, RGB, CGRect)]) {
+        self.regions = regions
     }
 }
 #endif

@@ -105,11 +105,13 @@ struct PanelContent: View {
             Text("Harness Gauge")
                 .font(Typography.title)
                 .foregroundStyle(theme.accent.color)
+                .captureRegion("title", theme.accent)
             Spacer(minLength: 8)
             if let updated {
                 Text(updated)
                     .font(Typography.secondary)
                     .foregroundStyle(theme.muted.color)
+                    .captureRegion("updated", theme.muted)
             }
             RefreshButton(theme: theme, isActive: isRefreshing, action: onRefresh)
                 .focused($focus, equals: .refresh)
@@ -128,15 +130,18 @@ struct PanelContent: View {
             Text(PanelText.emptyTitle)
                 .font(Typography.primary)
                 .foregroundStyle(theme.text.color)
+                .captureRegion("empty title", theme.text)
             Text(PanelText.emptyBody)
                 .font(Typography.secondary)
                 .foregroundStyle(theme.muted.color)
+                .captureRegion("empty body", theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
             ForEach(tools) { status in
                 if case .notFound(let message?) = status.data {
                     Text("\(status.tool.name): \(message)")
                         .font(Typography.secondary)
                         .foregroundStyle(theme.muted.color)
+                        .captureRegion("\(status.tool.name) message", theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -152,6 +157,7 @@ struct PanelContent: View {
                         HStack(spacing: 4) {
                             GlyphView(kind: kind, color: theme.tint(kind).color, size: 12)
                             Text(Self.legendText(kind))
+                                .captureRegion("legend \(Self.legendText(kind))", theme.muted)
                         }
                     }
                 }
@@ -189,10 +195,12 @@ private struct ToolSection<FocusValue: Hashable>: View {
                 Text(status.tool.name)
                     .font(Typography.primary)
                     .foregroundStyle(theme.text.color)
+                    .captureRegion("\(status.tool.name) name", theme.text)
                 if case .old(_, let lastReading) = status.data {
                     Text(lastReading.map { "last reading \(Format.ago($0, now: now))" } ?? "age unknown")
                         .font(Typography.secondary)
                         .foregroundStyle(theme.muted.color)
+                        .captureRegion("\(status.tool.name) age", theme.muted)
                 }
             }
             .accessibilityElement(children: .combine)
@@ -210,6 +218,7 @@ private struct ToolSection<FocusValue: Hashable>: View {
                 Text("Reading usage…")
                     .font(Typography.secondary)
                     .foregroundStyle(theme.muted.color)
+                    .captureRegion("\(status.tool.name) loading", theme.muted)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Loading \(status.tool.name) usage")
@@ -224,6 +233,7 @@ private struct ToolSection<FocusValue: Hashable>: View {
                 Text(PanelText.weeklyOnlyLine(status.tool))
                     .font(Typography.secondary)
                     .foregroundStyle(theme.muted.color)
+                    .captureRegion("\(status.tool.name) weekly-only line", theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if case .old(_, let lastReading) = status.data {
@@ -232,6 +242,7 @@ private struct ToolSection<FocusValue: Hashable>: View {
                     Text(PanelText.oldNotice(lastReading: lastReading, now: now))
                         .font(Typography.secondary)
                         .foregroundStyle(theme.muted.color)
+                        .captureRegion("\(status.tool.name) old notice", theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -250,10 +261,12 @@ private struct ToolSection<FocusValue: Hashable>: View {
                 Text(title)
                     .font(Typography.primary)
                     .foregroundStyle(theme.text.color)
+                    .captureRegion("\(status.tool.name) message title", theme.text)
                 ForEach(lines, id: \.self) { line in
                     Text(line)
                         .font(Typography.secondary)
                         .foregroundStyle(theme.muted.color)
+                        .captureRegion("\(status.tool.name) message: \(line)", theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -288,11 +301,13 @@ private struct LimitRow: View {
                 Text(row.kind.title)
                     .font(Typography.primary)
                     .foregroundStyle(theme.text.color)
+                    .captureRegion("\(row.accessibilityLabel): label", theme.text)
                 Spacer(minLength: 8)
                 Text(row.pctText)
                     .font(Typography.primary)
                     .monospacedDigit()
                     .foregroundStyle(theme.text.color)
+                    .captureRegion("\(row.accessibilityLabel): %", theme.text)
             }
             Meter(fraction: row.fraction, color: tint, hatched: row.isOld, theme: theme)
                 .padding(.leading, 20)
@@ -300,6 +315,7 @@ private struct LimitRow: View {
             Text(row.reason)
                 .font(Typography.secondary)
                 .foregroundStyle(theme.muted.color)
+                .captureRegion("\(row.accessibilityLabel): reason", theme.muted)
                 .padding(.leading, 20)
         }
         .padding(.vertical, 6)

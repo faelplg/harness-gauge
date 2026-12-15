@@ -85,6 +85,19 @@ struct Bitmap {
         pixels.map { abs($0.luminance - background.luminance) > 0.02 || $0.contrast(with: background) > 1.15 }
     }
 
+    /// The pixels inside `rect` (in pixels), clipped to the image.
+    func crop(_ rect: CGRect) -> Bitmap {
+        let x0 = max(0, Int(rect.minX.rounded(.down))), x1 = min(width, Int(rect.maxX.rounded(.up)))
+        let y0 = max(0, Int(rect.minY.rounded(.down))), y1 = min(height, Int(rect.maxY.rounded(.up)))
+        guard x1 > x0, y1 > y0 else { return Bitmap(width: 0, height: 0, bytes: []) }
+        var out: [UInt8] = []
+        out.reserveCapacity((x1 - x0) * (y1 - y0) * 4)
+        for row in y0..<y1 {
+            out += bytes[(row * width + x0) * 4..<(row * width + x1) * 4]
+        }
+        return Bitmap(width: x1 - x0, height: y1 - y0, bytes: out)
+    }
+
     func crop(x: Int, width cropWidth: Int) -> Bitmap {
         var out: [UInt8] = []
         out.reserveCapacity(cropWidth * height * 4)
