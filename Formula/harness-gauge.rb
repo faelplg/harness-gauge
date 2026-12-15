@@ -20,11 +20,6 @@ class HarnessGauge < Formula
            "app/.build/release/QuotaPill", bun
   end
 
-  # The packaging script supplies the Aqua LaunchAgent in the keg.
-  service do
-    name macos: "homebrew.mxcl.harness-gauge"
-  end
-
   def caveats
     <<~EOS
       Start the menu bar app and register it at login:
@@ -33,6 +28,11 @@ class HarnessGauge < Formula
       Before uninstalling, stop and unregister the service:
         brew services stop harness-gauge
     EOS
+  end
+
+  # The packaging script supplies the Aqua LaunchAgent in the keg.
+  service do
+    name macos: "homebrew.mxcl.harness-gauge"
   end
 
   test do
