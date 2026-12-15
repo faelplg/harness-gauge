@@ -34,6 +34,8 @@ describe("readings", () => {
     list = addReading(list, reading(-10, 20), "fiveHour");
     list = addReading(list, reading(-10, 20), "fiveHour");
     list = addReading(list, reading(-12, 19), "fiveHour");
+    // The same dataAsOf is the same reading, whatever a later poll reports with it.
+    list = addReading(list, reading(-10, 25), "fiveHour");
     expect(list).toEqual([reading(-10, 20)]);
     const history = recordReadings(recordReadings({}, [report(-5, 30)], now), [report(-5, 30)], now);
     expect(history["claude:five_hour"]).toEqual([reading(-5, 30)]);
