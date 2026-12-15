@@ -1,12 +1,14 @@
 class HarnessGauge < Formula
   desc "Monitor Claude Code and Codex quotas in the macOS menu bar"
   homepage "https://github.com/faelplg/quota-pill"
+  # Pin the stable source once the release is decided.
   url "https://github.com/faelplg/quota-pill.git", branch: "main"
   version "0.1.1"
   license "MIT"
+  head "https://github.com/faelplg/quota-pill.git", branch: "main"
 
-  depends_on macos: :sequoia
   depends_on "bun"
+  depends_on macos: :sequoia
 
   def install
     # Homebrew already sandboxes the build, and SwiftPM cannot nest its sandbox.
@@ -34,8 +36,19 @@ class HarnessGauge < Formula
   end
 
   test do
-    assert_predicate prefix/"Harness Gauge.app/Contents/MacOS/QuotaPill", :executable?
-    bun = Formula["bun"].opt_bin/"bun"
-    assert_match "Usage:", shell_output("#{bun.to_s.shellescape} #{(prefix/"src/cli.ts").to_s.shellescape} --invalid-option 2>&1", 2)
+    require "json"
+
+    contents = opt_prefix/"Harness Gauge.app/Contents"
+    bun = opt_prefix/"libexec/bun"
+    cli = opt_prefix/"src/cli.ts"
+    assert_predicate contents/"MacOS/QuotaPill", :executable?
+    assert_predicate bun, :executable?
+    system "/usr/bin/plutil", "-lint", contents/"Info.plist", opt_prefix/"homebrew.mxcl.harness-gauge.plist"
+
+    ENV["HOME"] = testpath.to_s
+    ENV["XDG_CACHE_HOME"] = (testpath/"cache").to_s
+    ENV["CODEX_HOME"] = (testpath/"codex").to_s
+    output = shell_output("#{bun.to_s.shellescape} #{cli.to_s.shellescape} --no-alerts")
+    assert_equal %w[claude codex], JSON.parse(output).map { |report| report.fetch("harness") }
   end
 end

@@ -1,10 +1,14 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { Database } from "bun:sqlite";
+import {
+  appendFile, chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, unlink, writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 const repo = join(import.meta.dir, "..");
 const macTest = process.platform === "darwin" ? test : test.skip;
+const agentFile = "homebrew.mxcl.harness-gauge.plist";
 
 function run(command: string[], options?: { cwd?: string; env?: Record<string, string> }): string {
   const result = Bun.spawnSync(command, options);
@@ -12,17 +16,27 @@ function run(command: string[], options?: { cwd?: string; env?: Record<string, s
   return result.stdout.toString();
 }
 
+async function installPackage(directory: string, opt: string, version: string) {
+  const prefix = join(directory, "Cellar", "harness-gauge", version);
+  const binary = join(directory, `QuotaPill-${version}`);
+  await writeFile(binary, `#!/bin/sh
+printf 'app ${version}\\n'
+if [ -n "$QUOTA_PILL_ROOT" ]; then
+  exec "$QUOTA_PILL_ROOT/libexec/bun" "$QUOTA_PILL_ROOT/src/cli.ts" --only claude
+fi
+`, { mode: 0o755 });
+  run([process.execPath, join(repo, "scripts/package-homebrew.ts"), prefix, opt, version, binary, process.execPath], {
+    cwd: directory,
+  });
+  return prefix;
+}
+
 async function withPackage(check: (paths: { directory: string; prefix: string; opt: string }) => Promise<void>) {
   const directory = await mkdtemp(join(tmpdir(), "quota-pill-package-"));
   try {
-    const prefix = join(directory, "Cellar", "harness-gauge", "0.1.1");
     const opt = join(directory, "opt & tools", "harness-gauge");
-    const binary = join(directory, "QuotaPill");
-    await writeFile(binary, "#!/bin/sh\nprintf 'packaged app\\n'\n", { mode: 0o755 });
-    run([process.execPath, join(repo, "scripts/package-homebrew.ts"), prefix, opt, "0.1.1", binary, process.execPath], {
-      cwd: directory,
-    });
-    await mkdir(join(opt, ".."));
+    const prefix = await installPackage(directory, opt, "0.1.1");
+    await mkdir(dirname(opt));
     await symlink(prefix, opt);
     await check({ directory, prefix, opt });
   } finally {
@@ -32,6 +46,20 @@ async function withPackage(check: (paths: { directory: string; prefix: string; o
 
 function readPlist(path: string) {
   return JSON.parse(run(["/usr/bin/plutil", "-convert", "json", "-o", "-", path]));
+}
+
+function collectorEnv(directory: string) {
+  return { HOME: join(directory, "home"), XDG_CACHE_HOME: join(directory, "cache"), CODEX_HOME: join(directory, "codex") };
+}
+
+async function writeClaudeSnapshot(home: string) {
+  const now = Date.now();
+  const cache = join(home, "Library", "Caches", "quota-pill");
+  await mkdir(cache, { recursive: true });
+  await writeFile(join(cache, "claude-rate-limits.json"), JSON.stringify({
+    capturedAt: new Date(now).toISOString(),
+    rateLimits: [{ kind: "five_hour", percentUsed: 42, resetsAt: new Date(now + 60 * 60_000).toISOString() }],
+  }));
 }
 
 macTest("packages the menu bar app and LaunchAgent under the prefix", async () => {
@@ -47,7 +75,7 @@ macTest("packages the menu bar app and LaunchAgent under the prefix", async () =
       LSUIElement: true,
     });
     const label = "homebrew.mxcl.harness-gauge";
-    const agent = readPlist(join(prefix, `${label}.plist`));
+    const agent = readPlist(join(prefix, agentFile));
     expect(agent).toMatchObject({
       Label: label,
       EnvironmentVariables: { QUOTA_PILL_ROOT: opt },
@@ -57,7 +85,8 @@ macTest("packages the menu bar app and LaunchAgent under the prefix", async () =
       ProcessType: "Interactive",
     });
     expect(agent.ProgramArguments).toEqual([join(opt, contents, "MacOS", "QuotaPill")]);
-    expect(run(agent.ProgramArguments)).toBe("packaged app\n");
+    expect(run(agent.ProgramArguments, { env: {} })).toBe("app 0.1.1\n");
+    expect(await readlink(join(prefix, "libexec/bun"))).toBe(resolve(process.execPath));
   });
 });
 
@@ -78,17 +107,102 @@ for report in reports {
       "-o", probe,
     ]);
 
-    const cache = join(directory, "home", "Library", "Caches", "quota-pill");
-    await mkdir(cache, { recursive: true });
-    await writeFile(join(cache, "claude-rate-limits.json"), JSON.stringify({
-      capturedAt: new Date().toISOString(),
-      rateLimits: [{ kind: "five_hour", percentUsed: 42 }],
-    }));
-    const agent = readPlist(join(prefix, "homebrew.mxcl.harness-gauge.plist"));
+    const marker = join(directory, "bun-used");
+    const sentinel = join(directory, "sentinel-bun");
+    await writeFile(sentinel, `#!/bin/sh
+printf '%s\\n' "$1" > "$TEST_BUN_MARKER"
+exec "$TEST_REAL_BUN" "$@"
+`, { mode: 0o755 });
+    await unlink(join(prefix, "libexec/bun"));
+    await symlink(sentinel, join(prefix, "libexec/bun"));
+
+    const env = collectorEnv(directory);
+    await writeClaudeSnapshot(env.HOME);
+    const agent = readPlist(join(prefix, agentFile));
     const output = run([probe], {
       cwd: directory,
-      env: { ...agent.EnvironmentVariables, HOME: join(directory, "home"), XDG_CACHE_HOME: join(directory, "cache") },
+      env: { ...env, ...agent.EnvironmentVariables, TEST_BUN_MARKER: marker, TEST_REAL_BUN: process.execPath },
     });
     expect(output).toBe("claude 42.0\n");
+    expect(await readFile(marker, "utf8")).toBe(join(agent.EnvironmentVariables.QUOTA_PILL_ROOT, "src/cli.ts") + "\n");
   });
 }, 120_000);
+
+macTest("the bundled full refresh writes history and SQLite locks outside the read-only keg", async () => {
+  await withPackage(async ({ directory, prefix, opt }) => {
+    const env = collectorEnv(directory);
+    await writeClaudeSnapshot(env.HOME);
+    const sessions = join(env.CODEX_HOME, "sessions");
+    await mkdir(sessions, { recursive: true });
+    await writeFile(join(sessions, "codex.jsonl"), JSON.stringify({
+      timestamp: new Date().toISOString(),
+      payload: { rate_limits: { primary: {
+        used_percent: 27, window_minutes: 300, resets_at: Math.floor(Date.now() / 1000) + 3600,
+      } } },
+    }) + "\n");
+    const entries = (await readdir(prefix, { recursive: true })).sort();
+    const modes = new Map<string, number>();
+    try {
+      for (const relative of [...entries, ""]) {
+        const path = join(prefix, relative);
+        const stat = await lstat(path);
+        if (stat.isSymbolicLink()) continue;
+        modes.set(path, stat.mode & 0o777);
+        await chmod(path, stat.mode & 0o555);
+      }
+
+      const command = [join(opt, "libexec/bun"), join(opt, "src/cli.ts")];
+      const result = Bun.spawnSync(command, { cwd: prefix, env });
+      expect({ code: result.exitCode, stderr: result.stderr.toString() }).toEqual({ code: 0, stderr: "" });
+      expect(JSON.parse(result.stdout.toString()).map((report: { harness: string }) => report.harness))
+        .toEqual(["claude", "codex"]);
+      const cache = join(env.XDG_CACHE_HOME, "quota-pill");
+      expect(await Bun.file(join(cache, "history.json")).json()).toMatchObject({
+        "claude:five_hour": { readings: [{ pct: 42 }] },
+        "codex:primary": { readings: [{ pct: 27 }] },
+      });
+      expect(await readdir(cache)).toEqual(expect.arrayContaining([
+        "history.json.lock.sqlite", "alerts.lock.sqlite", "alerts.json",
+      ]));
+
+      // A competing writer holds the lock, so the bundled refresh skips alert state writes.
+      using alertLock = new Database(join(cache, "alerts.lock.sqlite"));
+      alertLock.run("BEGIN IMMEDIATE");
+      const alertState = join(cache, "alerts.json");
+      await unlink(alertState);
+      run(command, { cwd: prefix, env });
+      expect(await Bun.file(alertState).exists()).toBe(false);
+      alertLock.run("ROLLBACK");
+      run(command, { cwd: prefix, env });
+      expect(await Bun.file(alertState).exists()).toBe(true);
+
+      const cursor = Bun.spawnSync([...command, "--only", "cursor"], { cwd: prefix, env });
+      expect(cursor.exitCode).toBe(2);
+      expect(cursor.stdout.toString()).toBe("");
+      expect(cursor.stderr.toString()).toContain("Usage:");
+      expect((await readdir(prefix, { recursive: true })).sort()).toEqual(entries);
+    } finally {
+      for (const [path, mode] of modes) await chmod(path, mode);
+    }
+  });
+});
+
+macTest("the 0.1.1 LaunchAgent uses the 0.1.2 app and collector after an opt upgrade", async () => {
+  await withPackage(async ({ directory, prefix, opt }) => {
+    const agent = readPlist(join(prefix, agentFile));
+    const env = collectorEnv(directory);
+    await writeClaudeSnapshot(env.HOME);
+    const launch = () => run(agent.ProgramArguments, { cwd: directory, env: { ...env, ...agent.EnvironmentVariables } });
+    expect(launch()).toStartWith("app 0.1.1\n");
+
+    const upgraded = await installPackage(directory, opt, "0.1.2");
+    await appendFile(join(upgraded, "src/cli.ts"), "\nconsole.log('collector 0.1.2');\n");
+    await unlink(opt);
+    await symlink(upgraded, opt);
+
+    const [app, ...rest] = launch().trimEnd().split("\n");
+    expect(app).toBe("app 0.1.2");
+    expect(rest.pop()).toBe("collector 0.1.2");
+    expect(JSON.parse(rest.join("\n"))).toMatchObject([{ harness: "claude", windows: [{ usedPct: 42 }] }]);
+  });
+});
