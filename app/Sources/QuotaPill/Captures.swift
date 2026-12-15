@@ -14,7 +14,7 @@ struct CaptureFixture: Decodable {
         let lastAttempt: Date?
 
         func tools(now: Date) -> [ToolStatus] {
-            Status.tools(reports: reports, now: now, isLoading: loading ?? false, failure: failure, lastAttempt: lastAttempt)
+            Status.tools(reports: reports, now: now, failure: failure, lastAttempt: lastAttempt)
         }
     }
 
@@ -77,38 +77,62 @@ enum Captures {
 
     // MARK: Menu bar item
 
+    /// Opacity of the simulated pressed-item highlight: the bar foreground over
+    /// the bar, as macOS draws a selected menu bar item.
+    private static let highlightAlpha = 0.18
+
     private static func renderBar(_ fixture: CaptureFixture, to dir: URL) throws -> Bool {
         print("## Menu bar item (AC-G11, AC-G12, AC-G18)\n")
-        print("Each item is BarView, the view the live item draws, rendered over a flat menu bar colour.")
-        print("bg: sampled from the rendered pixels. fg: the bar foreground constant composited over the sampled bg (computed).")
-        print("text min: % and logo colour vs bg (computed from the constant, over the sampled bg).")
-        print("glyph min: each glyph's state colour vs bg (computed). glyph core: the strongest glyph pixel vs bg (sampled).\n")
-        print("| capture | bg (sampled) | fg (computed) | text min | glyph min | glyph core (sampled) | pass |")
-        print("| --- | --- | --- | --- | --- | --- | --- |")
+        print("Each item is BarView, the view the live item draws, rendered over a flat menu bar colour, in every theme")
+        print("(light, dark, each with Increase Contrast) and pressed (\"hl\": the bar foreground at \(Int(highlightAlpha * 100))% under the item,")
+        print("a simulation of the macOS highlight while the panel is open; the pressed item draws its glyph in the bar foreground).")
+        print("All values in this table are sampled from the rendered pixels of the first tool segment:")
+        print("bg: the bar behind the item. %: the strongest pixel of the % (or the dash) vs bg, need 4.5.")
+        print("logo: the strongest pixel of the logo box vs bg, need 3. glyph: the strongest pixel of the glyph box vs bg, need 3.")
+        print("A region with no foreground pixels FAILS (\"missing\"). Loading has no % by design.\n")
+        print("| capture | bg | % | logo | glyph | pass |")
+        print("| --- | --- | --- | --- | --- | --- |")
         var pass = true
         for (state, scenarioName) in barStates {
             guard let scenario = fixture.scenarios.first(where: { $0.name == scenarioName }) else {
-                print("| \(state) | missing fixture \(scenarioName) | | | | | NO |")
+                print("| \(state) | missing fixture \(scenarioName) | | | | NO |")
                 pass = false
                 continue
             }
             let segments = Bar.segments(scenario.tools(now: fixture.now))
-            for theme in Theme.all where !theme.increaseContrast {
+            guard let first = segments.first else { continue }
+            for theme in Theme.all {
                 for background in theme.barBackgrounds {
-                    let name = "item-\(state)-\(theme.appearance.rawValue)-\(background.hex.dropFirst().lowercased())"
-                    let view = BarView(segments: segments, theme: theme)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 1)
-                        .background(background.color)
-                    let bitmap = try Bitmap(try write(view, to: dir.appendingPathComponent("\(name).png")))
-                    let bg = bitmap.rgb(at: (1, 1))
-                    let fg = theme.barForeground.over(bg)
-                    let text = fg.contrast(with: bg)
-                    let glyph = segments.map { theme.tint($0.glyph).contrast(with: bg) }.min() ?? 0
-                    let core = bitmap.strongestContrast(against: bg) { !$0.isNeutral }
-                    let ok = text >= 4.5 && glyph >= 3
-                    pass = pass && ok
-                    print("| \(name) | \(bg.hex) | \(fg.hex) | \(fmt(text)) | \(fmt(glyph)) | \(core.map(fmt) ?? "-") | \(ok ? "yes" : "NO") |")
+                    for highlighted in [false, true] {
+                        let suffix = theme.increaseContrast ? "-increase-contrast" : ""
+                        let name = "item-\(state)-\(theme.appearance.rawValue)\(suffix)-\(background.hex.dropFirst().lowercased())"
+                            + (highlighted ? "-hl" : "")
+                        let behind = highlighted ? theme.barForeground.rgb.over(background, alpha: highlightAlpha) : background
+                        let view = BarView(segments: segments, theme: theme, highlighted: highlighted)
+                            .padding(.horizontal, 8)
+                            .background(behind.color)
+                        let bitmap = try Bitmap(try write(view, to: dir.appendingPathComponent("\(name).png")))
+                        let bg = bitmap.rgb(at: (1, 1))
+                        let region = { (start: CGFloat, width: CGFloat) -> Double? in
+                            bitmap.crop(x: Int((8 + start) * scale), width: Int(width * scale))
+                                .strongestContrast(against: bg, minimumPixels: 8)
+                        }
+                        let logo = first.tool == nil ? nil : region(0, 16)
+                        let glyphStart: CGFloat = first.tool == nil ? 0 : 18
+                        let glyph = region(glyphStart, 14)
+                        let text = first.text == nil ? nil : region(glyphStart + 16, 24)
+                        func cell(_ value: Double?, need: Double, expected: Bool) -> (String, Bool) {
+                            guard expected else { return ("n/a", true) }
+                            guard let value else { return ("missing", false) }
+                            return (fmt(value), value >= need)
+                        }
+                        let (textCell, textOK) = cell(text, need: 4.5, expected: first.text != nil)
+                        let (logoCell, logoOK) = cell(logo, need: 3, expected: first.tool != nil)
+                        let (glyphCell, glyphOK) = cell(glyph, need: 3, expected: true)
+                        let ok = textOK && logoOK && glyphOK
+                        pass = pass && ok
+                        print("| \(name) | \(bg.hex) | \(textCell) | \(logoCell) | \(glyphCell) | \(ok ? "yes" : "NO") |")
+                    }
                 }
             }
         }
@@ -242,8 +266,10 @@ enum Captures {
         print("\n## Panel (AC-G11, AC-G12, AC-G18, AC-G20)\n")
         print("Each panel is PanelContent, the view the live panel draws, rendered alone (no window, no desktop).")
         print("surface: sampled from the rendered pixels, compared with the token hex (AC-G20).")
-        print("text min / non-text min: the Theme text and non-text constants vs the sampled surface (computed).\n")
-        print("| capture | surface (sampled) | token | equal | text min | non-text min | pass |")
+        print("text (sampled): for each text colour (text, muted, accent), the rendered pixels of that colour (within 3/255),")
+        print("vs the sampled surface; a colour with fewer than 20 pixels is \"missing\" and FAILS. Need 4.5.")
+        print("non-text min (computed): glyph, meter, track edge and focus constants vs the sampled surface. Need 3.\n")
+        print("| capture | surface (sampled) | token | equal | text (sampled) | non-text min (computed) | pass |")
         print("| --- | --- | --- | --- | --- | --- | --- |")
         var pass = true
         for scenario in fixture.scenarios {
@@ -261,11 +287,26 @@ enum Captures {
                 // Inside the panel's left padding, below the rounded corner.
                 let surface = bitmap.rgb(at: (Int((12 + 6) * scale), Int((12 + 40) * scale)))
                 let equal = surface.hex == theme.surface.hex
-                let text = theme.textColors.map { $0.rgb.contrast(with: surface) }.min() ?? 0
+                // Text as drawn: the pixels of each text colour, found in the capture.
+                var roles: [String] = []
+                var textMin = Double.infinity
+                var textOK = true
+                for (role, color) in theme.textColors {
+                    let found = bitmap.pixels(near: color, tolerance: 3)
+                    guard found.count >= 20 else {
+                        roles.append("\(role) missing")
+                        textOK = false
+                        continue
+                    }
+                    let ratio = found.map { $0.contrast(with: surface) }.min() ?? 0
+                    textMin = min(textMin, ratio)
+                    roles.append("\(role) \(fmt(ratio))")
+                }
+                textOK = textOK && textMin >= 4.5
                 let nonText = theme.nonTextColors.map { $0.rgb.contrast(with: surface) }.min() ?? 0
-                let ok = equal && text >= 4.5 && nonText >= 3
+                let ok = equal && textOK && nonText >= 3
                 pass = pass && ok
-                print("| \(name) | \(surface.hex) | \(theme.surface.hex) | \(equal ? "yes" : "NO") | \(fmt(text)) | \(fmt(nonText)) | \(ok ? "yes" : "NO") |")
+                print("| \(name) | \(surface.hex) | \(theme.surface.hex) | \(equal ? "yes" : "NO") | \(roles.joined(separator: ", ")) | \(fmt(nonText)) | \(ok ? "yes" : "NO") |")
             }
         }
         return pass
@@ -274,7 +315,7 @@ enum Captures {
     // MARK: Width and strings
 
     private static func widths(_ fixture: CaptureFixture) -> Bool {
-        print("\n## Item width per fixture (computed from the BarView layout, not measured on the menu bar)\n")
+        print("\n## Item width per fixture (computed from the BarView layout at 2x, not measured on the menu bar)\n")
         print("The live item adds the menu bar's own padding around this; run --measure on a real Mac for AC-G17.\n")
         print("| fixture | content width (pt) | within \(Int(widthBudget)) pt |")
         print("| --- | --- | --- |")
@@ -361,114 +402,6 @@ private enum Vision: CaseIterable {
         let input = [linear(color.red), linear(color.green), linear(color.blue)]
         let out = matrix.map { row in zip(row, input).map(*).reduce(0, +) }
         return RGB(red: encode(out[0]), green: encode(out[1]), blue: encode(out[2]))
-    }
-}
-
-private extension RGB {
-    /// Pure grey within 3/255 per channel.
-    var isNeutral: Bool { spread <= 3 }
-
-    var spread: Int {
-        let channels = [red, green, blue].map { Int(($0 * 255).rounded()) }
-        return (channels.max() ?? 0) - (channels.min() ?? 0)
-    }
-}
-
-/// An opaque sRGB RGBA8 copy of an image, with (0, 0) at the top left.
-private struct Bitmap {
-    let width: Int
-    let height: Int
-    private(set) var bytes: [UInt8]
-
-    private static let space = CGColorSpace(name: CGColorSpace.sRGB)!
-    private static let info = CGImageAlphaInfo.premultipliedLast.rawValue
-
-    init(_ image: CGImage) throws {
-        width = image.width
-        height = image.height
-        bytes = [UInt8](repeating: 0, count: width * height * 4)
-        let (w, h) = (width, height)
-        // The buffer must outlive both the context and the draw, so both happen inside this closure.
-        let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
-            guard let context = CGContext(
-                data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                space: Self.space, bitmapInfo: Self.info
-            ) else { return false }
-            context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-            return true
-        }
-        guard drawn else { throw CollectorError.failed("Could not read the capture pixels.") }
-    }
-
-    private init(width: Int, height: Int, bytes: [UInt8]) {
-        self.width = width
-        self.height = height
-        self.bytes = bytes
-    }
-
-    func rgb(at point: (x: Int, y: Int)) -> RGB {
-        let i = (point.y * width + point.x) * 4
-        return RGB(red: Double(bytes[i]) / 255, green: Double(bytes[i + 1]) / 255, blue: Double(bytes[i + 2]) / 255)
-    }
-
-    private var pixels: [RGB] {
-        (0..<height).flatMap { y in (0..<width).map { x in rgb(at: (x, y)) } }
-    }
-
-    /// The strongest contrast between `background` and any pixel that passes `include`
-    /// and visibly differs from it; nil when there is none.
-    func strongestContrast(against background: RGB, where include: (RGB) -> Bool) -> Double? {
-        pixels.filter { $0 != background && include($0) }.map { $0.contrast(with: background) }.max()
-    }
-
-    /// The largest channel spread among pixels that differ from `background`.
-    func maxSpread(differingFrom background: RGB) -> Int {
-        pixels.filter { $0 != background }.map(\.spread).max() ?? 0
-    }
-
-    /// Pixels that stand out from `background`.
-    func mask(differingFrom background: RGB) -> [Bool] {
-        pixels.map { abs($0.luminance - background.luminance) > 0.02 || $0.contrast(with: background) > 1.15 }
-    }
-
-    func crop(x: Int, width cropWidth: Int) -> Bitmap {
-        var out: [UInt8] = []
-        out.reserveCapacity(cropWidth * height * 4)
-        for row in 0..<height {
-            let start = (row * width + x) * 4
-            out += bytes[start..<start + cropWidth * 4]
-        }
-        return Bitmap(width: cropWidth, height: height, bytes: out)
-    }
-
-    /// Applies `transform` to every pixel; captures are opaque, so alpha stays 255.
-    func map(_ transform: (RGB) -> RGB) -> Bitmap {
-        var out = bytes
-        var cache: [UInt32: (UInt8, UInt8, UInt8)] = [:]
-        for i in stride(from: 0, to: out.count, by: 4) {
-            let key = UInt32(out[i]) << 16 | UInt32(out[i + 1]) << 8 | UInt32(out[i + 2])
-            let mapped = cache[key] ?? {
-                let c = transform(RGB(red: Double(out[i]) / 255, green: Double(out[i + 1]) / 255, blue: Double(out[i + 2]) / 255))
-                let v = (UInt8((c.red * 255).rounded()), UInt8((c.green * 255).rounded()), UInt8((c.blue * 255).rounded()))
-                cache[key] = v
-                return v
-            }()
-            (out[i], out[i + 1], out[i + 2]) = mapped
-        }
-        return Bitmap(width: width, height: height, bytes: out)
-    }
-
-    func image() throws -> CGImage {
-        var copy = bytes
-        let (w, h) = (width, height)
-        let image = copy.withUnsafeMutableBytes { buffer -> CGImage? in
-            CGContext(
-                data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                space: Self.space, bitmapInfo: Self.info
-            )?.makeImage()
-        }
-        guard let image else { throw CollectorError.failed("Could not encode the simulated capture.") }
-        return image
     }
 }
 

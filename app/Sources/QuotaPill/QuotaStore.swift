@@ -32,6 +32,16 @@ final class QuotaStore {
         }
     }
 
+    /// Stops the refresh timer and the wake observer. Called when the app quits.
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+            self.wakeObserver = nil
+        }
+    }
+
     func isRefreshing(_ harness: String) -> Bool {
         isLoading || refreshing.contains(harness)
     }

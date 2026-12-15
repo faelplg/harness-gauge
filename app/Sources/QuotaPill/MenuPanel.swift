@@ -24,14 +24,21 @@ final class MenuPanel: NSPanel {
         isReleasedWhenClosed = false
         // Reduce Motion or not, the panel appears and disappears without animation.
         animationBehavior = .none
+        setAccessibilityLabel("Harness Gauge")
     }
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
-    /// Esc, and VoiceOver's escape (dismiss) gesture, which sends the same action.
+    /// Esc, and the keyboard's cancel action.
     override func cancelOperation(_ sender: Any?) {
         onCancel?()
+    }
+
+    /// VoiceOver's dismiss (escape) gesture and other assistive cancel actions.
+    override func accessibilityPerformCancel() -> Bool {
+        onCancel?()
+        return true
     }
 }
 
@@ -41,7 +48,8 @@ final class MenuPanelController: NSObject, NSWindowDelegate {
     private let panel = MenuPanel()
     private weak var button: NSStatusBarButton?
     private var outsideClickMonitor: Any?
-    private var closedAt = Date.distantPast
+    /// Called after the panel opens or closes, so the item redraws pressed or at rest.
+    var onOpenChange: (() -> Void)?
 
     var isOpen: Bool { panel.isVisible }
 
@@ -56,16 +64,17 @@ final class MenuPanelController: NSObject, NSWindowDelegate {
         panel.onCancel = { [weak self] in self?.close(returnFocus: true) }
     }
 
+    /// A click, keyboard or VoiceOver press on the item: open when closed, close when open.
     func toggle(below button: NSStatusBarButton) {
         if isOpen {
             close(returnFocus: true)
-        } else if Date().timeIntervalSince(closedAt) > 0.3 {
-            // A click on the item first resigns the panel's key status; do not reopen it at once.
+        } else {
             open(below: button)
         }
     }
 
     func open(below button: NSStatusBarButton) {
+        guard !isOpen else { return }
         self.button = button
         if let host = panel.contentView {
             host.layoutSubtreeIfNeeded()
@@ -73,30 +82,60 @@ final class MenuPanelController: NSObject, NSWindowDelegate {
         }
         panel.makeKeyAndOrderFront(nil)
         button.highlight(true)
+        onOpenChange?()
+        // Moves keyboard focus to the first row; VoiceOver follows keyboard focus.
         model.openCount += 1
+        if let host = panel.contentView {
+            NSAccessibility.post(element: panel, notification: .focusedWindowChanged)
+            NSAccessibility.post(element: host, notification: .layoutChanged, userInfo: [.uiElements: [host]])
+        }
         outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             MainActor.assumeIsolated { self?.close(returnFocus: false) }
         }
     }
 
     func close(returnFocus: Bool) {
+        removeMonitor()
         guard isOpen else { return }
         panel.orderOut(nil)
-        closedAt = Date()
         button?.highlight(false)
+        onOpenChange?()
+        if returnFocus, let button {
+            giveFocusBack(to: button)
+        }
+    }
+
+    /// Stops watching clicks and hides the panel. Called when the app quits.
+    func teardown() {
+        close(returnFocus: false)
+        panel.delegate = nil
+        panel.onCancel = nil
+        onOpenChange = nil
+    }
+
+    /// Gives keyboard and VoiceOver focus back to the menu bar item.
+    private func giveFocusBack(to button: NSStatusBarButton) {
+        let tookFocus = button.window?.makeFirstResponder(button) ?? false
+        if !tookFocus {
+            // The status bar window may refuse first responder; VoiceOver still
+            // moves to the element named in the layout change below.
+            NSLog("Harness Gauge: the menu bar item did not take first responder; focus returned through accessibility only")
+        }
+        NSAccessibility.post(element: button, notification: .layoutChanged, userInfo: [.uiElements: [button]])
+        NSAccessibility.post(element: button, notification: .focusedUIElementChanged)
+    }
+
+    private func removeMonitor() {
         if let monitor = outsideClickMonitor {
             NSEvent.removeMonitor(monitor)
             outsideClickMonitor = nil
         }
-        if returnFocus, let button {
-            // Return keyboard and VoiceOver focus to the menu bar item.
-            button.window?.makeFirstResponder(button)
-            NSAccessibility.post(element: button, notification: .layoutChanged, userInfo: [.uiElements: [button]])
-            NSAccessibility.post(element: button, notification: .focusedUIElementChanged)
-        }
     }
 
+    /// Losing key to another window closes the panel, except when the click is
+    /// on the item itself: its action toggles the panel closed instead.
     func windowDidResignKey(_ notification: Notification) {
+        if let event = NSApp.currentEvent, let itemWindow = button?.window, event.window === itemWindow { return }
         close(returnFocus: false)
     }
 

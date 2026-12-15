@@ -46,6 +46,7 @@ const scenarios = [
   { name: "weekly-attention", reports: [claude([fiveHour("five_hour", 30, 200), weekly("seven_day", 84, 3120)]), codexOK] },
   { name: "codex-weekly-only", reports: [claudeOK, codex([weekly("primary", 22, 7320)])] },
   { name: "low", reports: [claude([fiveHour("five_hour", 3, 296), weekly("seven_day", 36, 3120)], { dataAsOf: minutesAgo(2) }), codex([fiveHour("primary", 6, 290), weekly("secondary", 22, 7320)], { dataAsOf: minutesAgo(1) })] },
+  { name: "both-reached", reports: [claude([fiveHour("five_hour", 100, 45), weekly("seven_day", 70, 3120)]), codex([fiveHour("primary", 100, 65), weekly("secondary", 61, 7320)], { dataAsOf: minutesAgo(1) })] },
   { name: "extremes", reports: [claude([fiveHour("five_hour", 100, 299), weekly("seven_day", 100, 8640)]), codex([fiveHour("primary", 0, 300), weekly("secondary", 99, 10020)], { dataAsOf: minutesAgo(1) })] },
   { name: "over-100-input", reports: [claude([fiveHour("five_hour", 112.5, 120), weekly("seven_day", 140, 3000)]), codexOK] },
   { name: "stale", reports: [claudeOK, codex([fiveHour("primary", 62, 0), weekly("secondary", 44, 3000)], { status: "stale", dataAsOf: minutesAgo(3 * 24 * 60), staleAge: "3d" })] },

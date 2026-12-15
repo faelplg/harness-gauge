@@ -135,10 +135,13 @@ enum Status {
     }
 
     /// One status per tool, always Claude Code then Codex.
-    /// - Parameter failure: Set when the last full refresh failed.
+    /// - Parameters:
+    ///   - failure: Set when the last full refresh failed.
+    ///   - lastAttempt: When the last full refresh finished. Until one has, a
+    ///     tool without a report is loading; after it, a missing report means
+    ///     the refresh found nothing for that tool, never "loading" forever.
     static func tools(
-        reports: [HarnessReport], now: Date,
-        isLoading: Bool = false, failure: String? = nil, lastAttempt: Date? = nil
+        reports: [HarnessReport], now: Date, failure: String? = nil, lastAttempt: Date? = nil
     ) -> [ToolStatus] {
         Tool.allCases.map { tool in
             ToolStatus(tool: tool, data: data(
@@ -153,7 +156,8 @@ enum Status {
     ) -> ToolData {
         guard let report else {
             if let failure { return .error(cause: failure, lastAttempt: lastAttempt) }
-            return .loading
+            if lastAttempt == nil { return .loading }
+            return .notFound(message: "The last refresh returned no \(tool.name) reading.")
         }
         switch report.status {
         case .error:
@@ -217,9 +221,8 @@ enum Bar {
                 return "\(name), loading"
             case .current:
                 guard let limit = status.barLimit else { return "\(name), no usage found" }
-                var text = "\(name), \(limit.kind.phrase), \(Format.pct(limit.pct)) used, \(limit.state.phrase)"
-                if let resetsAt = limit.resetsAt { text += ", \(Format.spokenResetsIn(resetsAt, now: now))" }
-                return text
+                return "\(name), \(limit.kind.phrase), \(Format.pct(limit.pct)) used, \(limit.state.phrase), "
+                    + (limit.resetsAt.map { Format.spokenResetsIn($0, now: now) } ?? Format.resetUnknown)
             case .old(_, let lastReading):
                 return "\(name), old data" + (lastReading.map { ", last reading \(Format.ago($0, now: now))" } ?? "")
             case .error:
@@ -256,7 +259,7 @@ enum PanelText {
     /// The reason line. 3a makes no pace claim: the % and the time to reset.
     static func reason(_ limit: Limit, now: Date) -> String {
         let head = limit.state == .reached ? "Limit reached" : "\(Format.pct(limit.pct)) used"
-        return limit.resetsAt.map { "\(head) · \(Format.resetsIn($0, now: now))" } ?? head
+        return "\(head) · \(limit.resetsAt.map { Format.resetsIn($0, now: now) } ?? Format.resetUnknown)"
     }
 
     static func rows(_ status: ToolStatus, now: Date) -> [LimitRowModel] {
@@ -264,8 +267,8 @@ enum PanelText {
         switch status.data {
         case .current(let limits):
             return limits.map { limit in
-                var value = "\(limit.state.phrase), \(Format.pct(limit.pct)) used"
-                if let resetsAt = limit.resetsAt { value += ", \(Format.spokenResetsIn(resetsAt, now: now))" }
+                let value = "\(limit.state.phrase), \(Format.pct(limit.pct)) used, "
+                    + (limit.resetsAt.map { Format.spokenResetsIn($0, now: now) } ?? Format.resetUnknown)
                 return LimitRowModel(
                     kind: limit.kind, glyph: limit.state.glyph, pctText: Format.pct(limit.pct),
                     reason: reason(limit, now: now), fraction: limit.pct / 100, isOld: false,

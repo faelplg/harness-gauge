@@ -1,0 +1,73 @@
+import Foundation
+import SwiftUI
+import Testing
+@testable import QuotaPill
+
+/// Checks on what the views actually draw and expose, not only on the model.
+@MainActor
+struct RenderTests {
+    private let now = Fixture.now
+
+    private func render(_ view: some View, scale: CGFloat = 2) throws -> Bitmap {
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = scale
+        return try Bitmap(try require(renderer.cgImage))
+    }
+
+    /// CDO rule 1: the % is painted in the bar foreground, never the state colour.
+    @Test func theBarPercentPixelsAreTheBarForeground() throws {
+        let scale: CGFloat = 2
+        for theme in Theme.all {
+            let background = theme.barBackgrounds[1]
+            for kind in [GlyphKind.lasts, .runsOut, .reached] {
+                let segment = BarSegment(tool: .claude, glyph: kind, text: "85%")
+                let bitmap = try render(BarView(segments: [segment], theme: theme).background(background.color), scale: scale)
+                // Logo 16 + gap 2 + glyph 14 + gap 2: the text starts 34 pt in.
+                let textStart = Int((16 + 2 + 14 + 2) * scale)
+                let text = bitmap.crop(x: textStart, width: bitmap.width - textStart)
+                let ink = text.pixels.filter { $0 != background }
+                #expect(ink.count > 100, "no % pixels for \(kind) in \(theme.name)")
+                #expect(ink.allSatisfy(\.isNeutral), "% drawn in a colour for \(kind) in \(theme.name)")
+                let core = ink.map { $0.contrast(with: background) }.max() ?? 0
+                #expect(core >= 4.5, "% core \(core) for \(kind) in \(theme.name)")
+            }
+        }
+    }
+
+    /// The glyph region, by contrast, carries the state colour.
+    @Test func theBarGlyphPixelsCarryTheStateColour() throws {
+        let theme = Theme(appearance: .light, increaseContrast: false)
+        let background = theme.barBackgrounds[1]
+        let bitmap = try render(BarView(segments: [BarSegment(tool: .claude, glyph: .runsOut, text: "85%")], theme: theme)
+            .background(background.color))
+        let glyph = bitmap.crop(x: Int(18 * 2), width: Int(14 * 2))
+        #expect(glyph.pixels.contains { $0.hex == theme.tint(.runsOut).hex })
+    }
+
+    /// Pressed (panel open), over the simulated highlight, the glyph is the bar
+    /// foreground and stays >= 3:1 on every bar background, in every theme.
+    @Test func thePressedGlyphStaysAboveThreeOverTheHighlight() throws {
+        for theme in Theme.all {
+            for bar in theme.barBackgrounds {
+                let behind = theme.barForeground.rgb.over(bar, alpha: 0.18)
+                for kind in [GlyphKind.lasts, .runsOut, .reached, .old, .error] {
+                    let segment = BarSegment(tool: .claude, glyph: kind, text: "85%")
+                    let bitmap = try render(BarView(segments: [segment], theme: theme, highlighted: true).background(behind.color))
+                    let glyph = bitmap.crop(x: 18 * 2, width: 14 * 2)
+                    let ink = glyph.pixels.filter { $0.contrast(with: behind) > 1.05 }
+                    #expect(ink.count > 20, "no glyph for \(kind) on \(bar.hex) in \(theme.name)")
+                    #expect(ink.allSatisfy(\.isNeutral), "pressed glyph in a colour for \(kind) in \(theme.name)")
+                    let core = ink.map { $0.contrast(with: behind) }.max() ?? 0
+                    #expect(core >= 3, "pressed \(kind) core \(core) on \(bar.hex) in \(theme.name)")
+                }
+            }
+        }
+    }
+
+    /// AC-G17: two 3-digit % segments fit the ~145 pt budget.
+    @Test func twoFullSegmentsFitTheWidthBudget() {
+        let full = [BarSegment(tool: .claude, glyph: .reached, text: "100%"), BarSegment(tool: .codex, glyph: .reached, text: "100%")]
+        let width = BarRenderer.width(full, theme: Theme(appearance: .light, increaseContrast: false))
+        #expect(width <= 145)
+    }
+}

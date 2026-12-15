@@ -26,7 +26,7 @@ struct PanelView: View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             PanelContent(
                 tools: Status.tools(
-                    reports: store.reports, now: context.date, isLoading: store.isLoading,
+                    reports: store.reports, now: context.date,
                     failure: store.failure, lastAttempt: store.lastAttempt
                 ),
                 updated: PanelText.updated(lastUpdated: store.lastUpdated, isLoading: store.isLoading, now: context.date),
@@ -316,19 +316,13 @@ private struct LimitRow: View {
     }
 }
 
-/// Where the meter's marks go on a track of a given width. Nothing is ever
+/// Where the meter's fill ends on a track of a given width. Nothing is ever
 /// placed outside the track.
 struct MeterGeometry: Equatable {
     let fill: CGFloat
-    /// The projected segment, from the fill to the projection; always nil in
-    /// slice 3a (the pace projection is drawn from 3b on).
-    let projection: ClosedRange<CGFloat>?
 
-    init(fraction: Double, projection projected: Double? = nil, width: CGFloat) {
-        let clamp = { (value: Double) in CGFloat(min(1, max(0, value.isFinite ? value : 0))) * width }
-        let filled = clamp(fraction)
-        fill = filled
-        projection = projected.map { clamp($0) }.flatMap { $0 > filled ? filled...$0 : nil }
+    init(fraction: Double, width: CGFloat) {
+        fill = CGFloat(min(1, max(0, fraction.isFinite ? fraction : 0))) * width
     }
 }
 
@@ -338,6 +332,9 @@ struct Meter: View {
     let fraction: Double
     let color: RGB
     var hatched = false
+    /// Projected fraction at reset, for the pace forecast of slice 3b. Slice 3a
+    /// never passes one and draws no projected segment.
+    var projection: Double? = nil
     let theme: Theme
 
     var body: some View {

@@ -19,8 +19,11 @@ final class StatusItemController: NSObject {
     private var appearanceObservation: NSKeyValueObservation?
     private var timer: Timer?
     private var contrastObserver: NSObjectProtocol?
+    private var stopped = false
+    #if DEBUG
     /// Set when something other than the store drives the item (the --measure check).
     var frozen = false
+    #endif
 
     init(store: QuotaStore) {
         self.store = store
@@ -32,6 +35,7 @@ final class StatusItemController: NSObject {
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         button.imagePosition = .imageOnly
         button.setAccessibilityLabel(Bar.accessibilityLabel)
+        panel.onOpenChange = { [weak self] in self?.render() }
 
         appearanceObservation = button.observe(\.effectiveAppearance) { [weak self] _, _ in
             Task { @MainActor in self?.render() }
@@ -48,6 +52,21 @@ final class StatusItemController: NSObject {
         observeStore()
     }
 
+    /// Stops every timer, observer and monitor and removes the item. Called when the app quits.
+    func stop() {
+        stopped = true
+        timer?.invalidate()
+        timer = nil
+        appearanceObservation?.invalidate()
+        appearanceObservation = nil
+        if let contrastObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(contrastObserver)
+            self.contrastObserver = nil
+        }
+        panel.teardown()
+        NSStatusBar.system.removeStatusItem(item)
+    }
+
     var theme: Theme {
         Theme(
             appearance: item.button.map { Appearance($0.effectiveAppearance) } ?? .light,
@@ -56,6 +75,7 @@ final class StatusItemController: NSObject {
     }
 
     private func observeStore() {
+        guard !stopped else { return }
         withObservationTracking {
             render()
         } onChange: { [weak self] in
@@ -64,10 +84,13 @@ final class StatusItemController: NSObject {
     }
 
     func render() {
+        guard !stopped else { return }
+        #if DEBUG
         guard !frozen else { return }
+        #endif
         let now = Date()
         show(Status.tools(
-            reports: store.reports, now: now, isLoading: store.isLoading,
+            reports: store.reports, now: now,
             failure: store.failure, lastAttempt: store.lastAttempt
         ), now: now)
     }
@@ -77,7 +100,7 @@ final class StatusItemController: NSObject {
         guard let button = item.button else { return }
         let theme = theme
         let scale = button.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-        button.image = BarRenderer.image(Bar.segments(tools), theme: theme, scale: scale)
+        button.image = BarRenderer.image(Bar.segments(tools), theme: theme, highlighted: panel.isOpen, scale: scale)
         button.setAccessibilityValue(Bar.accessibilityValue(tools, now: now))
         if panel.model.theme != theme { panel.model.theme = theme }
     }

@@ -9,6 +9,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller = StatusItemController(store: store)
         store.start()
     }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        controller?.stop()
+        store.stop()
+    }
 }
 
 #if DEBUG

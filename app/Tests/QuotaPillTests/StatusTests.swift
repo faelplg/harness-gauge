@@ -35,8 +35,9 @@ enum Fixture {
         return try JSONDecoder().decode(HarnessReport.self, from: JSONSerialization.data(withJSONObject: fields))
     }
 
-    static func tools(_ reports: [HarnessReport], isLoading: Bool = false, failure: String? = nil) -> [ToolStatus] {
-        Status.tools(reports: reports, now: now, isLoading: isLoading, failure: failure, lastAttempt: now)
+    /// - Parameter initial: Before the first full refresh has finished.
+    static func tools(_ reports: [HarnessReport], initial: Bool = false, failure: String? = nil) -> [ToolStatus] {
+        Status.tools(reports: reports, now: now, failure: failure, lastAttempt: initial ? nil : now)
     }
 }
 
@@ -121,8 +122,9 @@ struct StatusTests {
             [],
         ]
         for reports in fixtures {
-            #expect(Fixture.tools(reports).map(\.tool) == [.claude, .codex])
-            #expect(Bar.segments(Fixture.tools(reports)).map(\.tool) == [.claude, .codex])
+            let tools = Fixture.tools(reports, initial: reports.isEmpty)
+            #expect(tools.map(\.tool) == [.claude, .codex])
+            #expect(Bar.segments(tools).map(\.tool) == [.claude, .codex])
         }
     }
 
@@ -146,11 +148,21 @@ struct StatusTests {
             #expect(!Bar.accessibilityValue(tools, now: now).contains("91"))
         }
         // Loading, and a failed full refresh: no numbers are kept as current.
-        for tools in [Fixture.tools([], isLoading: true), Fixture.tools([], failure: "Collector failed")] {
+        for tools in [Fixture.tools([], initial: true), Fixture.tools([], failure: "Collector failed")] {
             #expect(Bar.segments(tools).allSatisfy { !$0.glyph.isQuotaState && !($0.text ?? "").contains("%") })
         }
-        #expect(Bar.segments(Fixture.tools([], isLoading: true)).map(\.glyph) == [.loading, .loading])
+        #expect(Bar.segments(Fixture.tools([], initial: true)).map(\.glyph) == [.loading, .loading])
         #expect(Bar.segments(Fixture.tools([], failure: "x")).map(\.glyph) == [.error, .error])
+    }
+
+    @Test func loadingLastsOnlyUntilTheFirstRefreshFinishes() throws {
+        // Before any refresh finished: both tools are loading.
+        #expect(Status.tools(reports: [], now: now, lastAttempt: nil).map(\.data) == [.loading, .loading])
+        // The refresh finished with only Claude Code: Codex is not loading forever.
+        let after = Status.tools(reports: [try Fixture.report()], now: now, lastAttempt: now)
+        #expect(after[1].data == .notFound(message: "The last refresh returned no Codex reading."))
+        #expect(Bar.segments(after)[1] == BarSegment(tool: .codex, glyph: .empty, text: "–"))
+        #expect(Bar.accessibilityValue(after, now: now).hasSuffix("Codex, no usage found"))
     }
 
     @Test func oldRowsKeepTheirLastPercentWithItsAgeOnANeutralMeter() throws {
@@ -195,9 +207,6 @@ struct StatusTests {
         #expect(MeterGeometry(fraction: 1.4, width: 200).fill == 200)
         #expect(MeterGeometry(fraction: -1, width: 200).fill == 0)
         #expect(MeterGeometry(fraction: .nan, width: 200).fill == 0)
-        // Slice 3a draws no projection; the geometry already caps one at the track end.
-        #expect(MeterGeometry(fraction: 0.45, width: 200).projection == nil)
-        #expect(MeterGeometry(fraction: 0.45, projection: 1.37, width: 200).projection == 90...200)
     }
 
     @Test func everyDurationCarriesItsMeaning() {
@@ -218,6 +227,19 @@ struct StatusTests {
         let reasons = PanelText.rows(tools[0], now: now).map(\.reason)
         #expect(reasons == ["45% used · resets in 2h 10m", "85% used · resets in 1h 05m"])
         #expect(reasons.allSatisfy { !$0.contains("pace") && !$0.contains("runs out in") })
+    }
+
+    @Test func aRowWithoutAResetTimeSaysSo() throws {
+        let tools = Fixture.tools([try Fixture.report(windows: [
+            Fixture.window("five_hour", minutes: 300, pct: 45, resetIn: nil),
+            Fixture.window("seven_day", minutes: 10080, pct: 100, resetIn: nil),
+        ])])
+        let rows = PanelText.rows(tools[0], now: now)
+        #expect(rows.map(\.reason) == ["45% used · reset time unknown", "Limit reached · reset time unknown"])
+        #expect(rows.map(\.accessibilityValue) == [
+            "lasts until reset, 45% used, reset time unknown", "limit reached, 100% used, reset time unknown",
+        ])
+        #expect(Bar.accessibilityValue(tools, now: now).hasPrefix("Claude Code, 5-hour limit, 45% used, lasts until reset, reset time unknown"))
     }
 
     @Test func theErrorStateNamesTheCauseAndNoDoctorHint() throws {

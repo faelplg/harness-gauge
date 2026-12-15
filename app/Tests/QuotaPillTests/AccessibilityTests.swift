@@ -21,7 +21,7 @@ struct AccessibilityTests {
         let stale = try Fixture.report("codex", status: "stale", windows: [Fixture.fiveHour(62)], minutesAgo: 3 * 24 * 60)
         #expect(Bar.accessibilityValue(Fixture.tools([try Fixture.report(windows: [Fixture.fiveHour(100, resetIn: 65)]), stale]), now: now)
             == "Claude Code, 5-hour limit, 100% used, limit reached, resets in 1 h 5 min. Codex, old data, last reading 3 days ago")
-        #expect(Bar.accessibilityValue(Fixture.tools([], isLoading: true), now: now) == "Claude Code, loading. Codex, loading")
+        #expect(Bar.accessibilityValue(Fixture.tools([], initial: true), now: now) == "Claude Code, loading. Codex, loading")
         #expect(Bar.accessibilityValue(Fixture.tools([], failure: "x"), now: now)
             == "Claude Code, couldn't read usage. Codex, couldn't read usage")
     }

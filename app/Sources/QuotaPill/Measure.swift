@@ -37,13 +37,15 @@ final class Measure: NSObject, NSApplicationDelegate {
         }
         print("macOS: \(ProcessInfo.processInfo.operatingSystemVersionString)")
         print("Appearance of the item: \(controller.theme.name)\n")
-        print("| fixture | item width (pt, measured on the menu bar) | visible |")
-        print("| --- | --- | --- |")
+        print("Menu bar thickness: \(NSStatusBar.system.thickness) pt; bar image height: \(BarView.height) pt\n")
+        print("| fixture | item width (pt, measured on the menu bar) | item height (pt) | visible |")
+        print("| --- | --- | --- | --- |")
         step(fixture.scenarios[...], fixture: fixture)
     }
 
     private func step(_ scenarios: ArraySlice<CaptureFixture.Scenario>, fixture: CaptureFixture) {
         guard let scenario = scenarios.first, let controller else {
+            controller?.stop()
             exit(0)
         }
         controller.show(scenario.tools(now: fixture.now), now: fixture.now)
@@ -52,11 +54,12 @@ final class Measure: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated {
                 let window = controller.item.button?.window
                 let width = window?.frame.width ?? 0
+                let height = window?.frame.height ?? 0
                 let onScreen = window.map { w in
                     w.occlusionState.contains(.visible)
                         && NSScreen.screens.contains { $0.frame.contains(w.frame) }
                 } ?? false
-                print("| \(scenario.name) | \(String(format: "%.1f", width)) | \(onScreen ? "yes" : "no") |")
+                print("| \(scenario.name) | \(String(format: "%.1f", width)) | \(String(format: "%.1f", height)) | \(onScreen ? "yes" : "no") |")
                 self.step(scenarios.dropFirst(), fixture: fixture)
             }
         }
