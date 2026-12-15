@@ -1,6 +1,17 @@
 import AppKit
 import SwiftUI
 
+private let initialPanelSize = CGSize(width: panelWidth, height: 200)
+
+/// Centers the panel below the status item in screen coordinates.
+func menuPanelFrame(anchor: CGRect, visibleFrame: CGRect, size: CGSize) -> CGRect {
+    let size = size.width > 0 && size.height > 0 ? size : initialPanelSize
+    let x = min(max(anchor.midX - size.width / 2, visibleFrame.minX + 8),
+                visibleFrame.maxX - size.width - 8)
+    let top = anchor.minY - 4
+    return CGRect(x: x, y: top - size.height, width: size.width, height: size.height)
+}
+
 /// The panel under the menu bar item: a borderless, non-activating panel that
 /// can still take keyboard focus. The SwiftUI content paints an opaque token
 /// background; the window itself is clear only outside the rounded corners.
@@ -9,7 +20,7 @@ final class MenuPanel: NSPanel {
 
     init() {
         super.init(
-            contentRect: NSRect(x: 0, y: 0, width: panelWidth, height: 200),
+            contentRect: NSRect(origin: .zero, size: initialPanelSize),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: true
@@ -47,6 +58,7 @@ final class MenuPanelController: NSObject, NSWindowDelegate {
     let model = PanelModel()
     private let panel = MenuPanel()
     private weak var button: NSStatusBarButton?
+    private var measuredSize = CGSize.zero
     private var outsideClickMonitor: Any?
     /// Called after the panel opens or closes, so the item redraws pressed or at rest.
     var onOpenChange: (() -> Void)?
@@ -76,10 +88,8 @@ final class MenuPanelController: NSObject, NSWindowDelegate {
     func open(below button: NSStatusBarButton) {
         guard !isOpen else { return }
         self.button = button
-        if let host = panel.contentView {
-            host.layoutSubtreeIfNeeded()
-            place(size: host.fittingSize)
-        }
+        panel.contentView?.layoutSubtreeIfNeeded()
+        guard place() else { return }
         panel.makeKeyAndOrderFront(nil)
         button.highlight(true)
         onOpenChange?()
@@ -140,18 +150,18 @@ final class MenuPanelController: NSObject, NSWindowDelegate {
     }
 
     private func resize(to size: CGSize) {
-        guard isOpen else { return }
-        place(size: size)
+        guard size.width > 0, size.height > 0 else { return }
+        // SwiftUI can report its size during layout, before the panel is visible.
+        measuredSize = size
+        if isOpen { place() }
     }
 
-    /// Under the item, centred on it, kept inside the screen, top edge fixed.
-    private func place(size: CGSize) {
-        guard let buttonWindow = button?.window, size.width > 0, size.height > 0 else { return }
-        let anchor = buttonWindow.frame
-        let screen = (buttonWindow.screen ?? NSScreen.main)?.visibleFrame ?? anchor
-        var x = anchor.midX - size.width / 2
-        x = min(max(x, screen.minX + 8), screen.maxX - size.width - 8)
-        let top = anchor.minY - 4
-        panel.setFrame(NSRect(x: x, y: top - size.height, width: size.width, height: size.height), display: true)
+    @discardableResult
+    private func place() -> Bool {
+        guard let buttonWindow = button?.window,
+              let screen = buttonWindow.screen ?? NSScreen.main else { return false }
+        let frame = menuPanelFrame(anchor: buttonWindow.frame, visibleFrame: screen.visibleFrame, size: measuredSize)
+        panel.setFrame(frame, display: true)
+        return true
     }
 }
