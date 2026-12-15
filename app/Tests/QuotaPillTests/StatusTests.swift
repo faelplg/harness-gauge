@@ -27,11 +27,13 @@ enum Fixture {
 
     /// The collector's pace for a window, as src/pace.ts writes it.
     static func pace(
-        _ state: String, basis: String = "pace", projected: Double? = nil, runsOutIn: Double? = nil, pending: String? = nil
+        _ state: String, basis: String = "pace", projected: Double? = nil, runsOutIn: Double? = nil,
+        confirmedIn: Double? = nil, pending: String? = nil
     ) -> [String: Any] {
         var pace: [String: Any] = ["state": state, "basis": basis]
         pace["projectedPct"] = projected ?? NSNull()
         pace["runsOutAt"] = runsOutIn.map { now.addingTimeInterval($0 * 60).timeIntervalSinceReferenceDate } ?? NSNull()
+        pace["confirmedRunsOutAt"] = confirmedIn.map { now.addingTimeInterval($0 * 60).timeIntervalSinceReferenceDate } ?? NSNull()
         pace["pending"] = pending ?? NSNull()
         return pace
     }

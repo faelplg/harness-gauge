@@ -109,14 +109,26 @@ final class StatusItemController: NSObject {
         guard let button = item.button else { return }
         let theme = theme
         let scale = button.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-        let image = BarRenderer.image(
-            Bar.segments(tools), theme: theme, highlighted: panel.isOpen,
-            height: NSStatusBar.system.thickness, scale: scale
+        let image = Self.apply(
+            tools, now: now, theme: theme, highlighted: panel.isOpen,
+            height: NSStatusBar.system.thickness, scale: scale, to: button
         )
-        button.image = image
         item.length = image.map { ceil($0.size.width) } ?? NSStatusItem.squareLength
-        button.setAccessibilityValue(Bar.accessibilityValue(tools, now: now))
         if panel.model.theme != theme { panel.model.theme = theme }
+    }
+
+    /// Puts the statuses on the item's button: the bar image and what
+    /// VoiceOver reads (AC-G15). Returns the image, whose width sizes the item.
+    @discardableResult
+    static func apply(
+        _ tools: [ToolStatus], now: Date, theme: Theme, highlighted: Bool,
+        height: CGFloat, scale: CGFloat, to button: NSButton
+    ) -> NSImage? {
+        let image = BarRenderer.image(Bar.segments(tools), theme: theme, highlighted: highlighted, height: height, scale: scale)
+        button.image = image
+        button.setAccessibilityLabel(Bar.accessibilityLabel)
+        button.setAccessibilityValue(Bar.accessibilityValue(tools, now: now))
+        return image
     }
 
     @objc private func clicked(_ sender: NSStatusBarButton) {

@@ -47,21 +47,27 @@ struct Pace: Decodable, Equatable, Sendable {
     /// Projected % at reset, uncapped. Only the meter's end mark uses values
     /// over 100; no text ever shows them (AC-G21).
     let projectedPct: Double?
-    /// When the projection reaches 100%, if it does before reset.
+    /// When the latest reading's projection reaches 100%, if it does before reset.
     let runsOutAt: Date?
+    /// While a slowdown is pending: the run-out time the attention still shown rests on.
+    let confirmedRunsOutAt: Date?
     /// The state the latest reading points to while it waits for a second one.
     let pending: QuotaState?
 
-    init(state: QuotaState, basis: Basis, projectedPct: Double? = nil, runsOutAt: Date? = nil, pending: QuotaState? = nil) {
+    init(
+        state: QuotaState, basis: Basis, projectedPct: Double? = nil, runsOutAt: Date? = nil,
+        confirmedRunsOutAt: Date? = nil, pending: QuotaState? = nil
+    ) {
         self.state = state
         self.basis = basis
         self.projectedPct = projectedPct.flatMap { $0.isFinite ? $0 : nil }
         self.runsOutAt = runsOutAt
+        self.confirmedRunsOutAt = confirmedRunsOutAt
         self.pending = pending == .reached || pending == state ? nil : pending
     }
 
     private enum CodingKeys: String, CodingKey {
-        case state, basis, projectedPct, runsOutAt, pending
+        case state, basis, projectedPct, runsOutAt, confirmedRunsOutAt, pending
     }
 
     init(from decoder: Decoder) throws {
@@ -71,6 +77,7 @@ struct Pace: Decodable, Equatable, Sendable {
             basis: try c.decode(Basis.self, forKey: .basis),
             projectedPct: try? c.decodeIfPresent(Double.self, forKey: .projectedPct),
             runsOutAt: try? c.decodeIfPresent(Date.self, forKey: .runsOutAt),
+            confirmedRunsOutAt: try? c.decodeIfPresent(Date.self, forKey: .confirmedRunsOutAt),
             pending: try? c.decodeIfPresent(QuotaState.self, forKey: .pending)
         )
     }
@@ -127,11 +134,11 @@ struct Limit: Equatable, Identifiable, Sendable {
         return QuotaState(pct: pct)
     }
 
-    /// The projected fraction of the limit at reset, uncapped, when the meter
-    /// draws a projection: a pace forecast that rises past the current %.
+    /// The projected fraction of the limit at reset, uncapped, from a pace
+    /// forecast. The meter decides on its own whether a dashed segment fits
+    /// between the fill and it, and draws the end mark whenever it passes 1.
     var projection: Double? {
-        guard state != .reached, let pace, pace.basis == .pace, let projected = pace.projectedPct,
-              projected > pct + 0.5 else { return nil }
+        guard state != .reached, let pace, pace.basis == .pace, let projected = pace.projectedPct else { return nil }
         return projected / 100
     }
 }
@@ -383,31 +390,41 @@ enum Forecast {
 
     static let pendingNote = "Glyph changes if the next reading agrees."
     static let tooEarly = "Too early to project a pace"
+    /// Said in attention when there is no run-out time to give (early window, unknown reset).
+    static let noEstimate = "no run-out estimate yet"
 
     static func reason(_ limit: Limit, now: Date) -> Reason {
         let reset = limit.resetsAt.map { Format.resetsIn($0, now: now) } ?? Format.resetUnknown
         let spokenReset = limit.resetsAt.map { Format.spokenResetsIn($0, now: now) } ?? Format.resetUnknown
         let pct = Format.pct(limit.pct)
-        func line(_ head: String, _ spokenHead: String) -> Reason {
-            Reason(text: "\(head) · \(reset)", spoken: "\(spokenHead), \(spokenReset)")
-        }
         if limit.state == .reached { return Reason(text: "Limit reached · \(reset)", spoken: spokenReset) }
         guard let pace = limit.pace else {
             // No forecast from the collector: the plain % alone. VoiceOver already
-            // reads the state and the % before the reason, so it hears the reset only.
-            let head = limit.state == .runsOut ? "Already at \(pct)" : "\(pct) used"
-            return Reason(text: "\(head) · \(reset)", spoken: spokenReset)
+            // reads the state and the %, so it hears the reset and, in attention,
+            // that there is no run-out time.
+            if limit.state == .runsOut {
+                return Reason(text: "Already at \(pct) · \(reset)", spoken: "\(noEstimate), \(spokenReset)")
+            }
+            return Reason(text: "\(pct) used · \(reset)", spoken: spokenReset)
         }
-        if let pending = pace.pending {
-            let lead = pending == .runsOut ? "Pace picked up" : "Pace slowed"
-            let (head, spokenHead) = outlook(pace, pct: limit.pct, now: now)
-            return Reason(
-                text: "\(lead): \(head.prefix(1).lowercased() + head.dropFirst()) · \(reset). \(pendingNote)",
-                spoken: "\(lead.lowercased()), \(spokenHead), \(spokenReset), \(pendingNote.dropLast().lowercased())"
-            )
+        var (head, spokenHead) = outlook(pace, pct: limit.pct, now: now)
+        guard let pending = pace.pending else {
+            if limit.state == .runsOut, pace.basis != .pace { spokenHead += ", \(noEstimate)" }
+            return Reason(text: "\(head) · \(reset)", spoken: "\(spokenHead), \(spokenReset)")
         }
-        let (head, spokenHead) = outlook(pace, pct: limit.pct, now: now)
-        return line(head, spokenHead)
+        let lead = pending == .runsOut ? "Pace picked up" : "Pace slowed"
+        if pending == .lasts, let confirmed = pace.confirmedRunsOutAt {
+            // The attention glyph stays, so its run-out time stays too.
+            let minutes = Format.minutes(from: now, to: confirmed)
+            head += " (was running out in ~\(Format.duration(minutes: minutes)))"
+            spokenHead += ", was running out in about \(Format.spokenDuration(minutes: minutes))"
+        } else if pending == .lasts {
+            spokenHead += ", \(noEstimate)"
+        }
+        return Reason(
+            text: "\(lead): \(head.prefix(1).lowercased() + head.dropFirst()) · \(reset). \(pendingNote)",
+            spoken: "\(lead.lowercased()), \(spokenHead), \(spokenReset), \(pendingNote.dropLast().lowercased())"
+        )
     }
 
     /// What the latest reading says: a projection, or the plain % when too early.
@@ -429,17 +446,22 @@ enum Forecast {
         return ("At this pace ~\(byReset)% by reset", "at this pace about \(byReset)% by reset")
     }
 
-    /// The extra words the menu bar item's VoiceOver value carries for a
-    /// segment in attention (the time to run out) or with a pending change.
+    /// The extra words the menu bar item's VoiceOver value carries: in
+    /// attention, the run-out time, or that there is none yet; and any
+    /// pending change.
     static func itemPhrase(_ limit: Limit, now: Date) -> String? {
-        guard limit.state != .reached, let pace = limit.pace else { return nil }
+        guard limit.state != .reached else { return nil }
+        guard let pace = limit.pace else { return limit.state == .runsOut ? noEstimate : nil }
         if pace.pending == .runsOut {
-            return "pace picked up" + (pace.runsOutAt.map { ", runs out in about \(spoken($0, now: now)) if the next reading agrees" } ?? "")
+            return "pace picked up, " + (pace.runsOutAt.map { "runs out in about \(spoken($0, now: now)) if the next reading agrees" }
+                ?? "\(noEstimate), glyph changes if the next reading agrees")
         }
-        if pace.pending == .lasts { return "pace slowed, glyph changes if the next reading agrees" }
         guard limit.state == .runsOut else { return nil }
-        if pace.basis != .pace { return tooEarly.lowercased() }
-        return pace.runsOutAt.map { "runs out in about \(spoken($0, now: now))" }
+        let estimate = (pace.pending == .lasts ? pace.confirmedRunsOutAt : pace.runsOutAt)
+            .map { "runs out in about \(spoken($0, now: now))" }
+            ?? (pace.basis == .pace || pace.pending == .lasts ? noEstimate : "\(tooEarly.lowercased()), \(noEstimate)")
+        if pace.pending == .lasts { return "\(estimate), pace slowed, glyph changes if the next reading agrees" }
+        return estimate
     }
 
     private static func spoken(_ date: Date, now: Date) -> String {

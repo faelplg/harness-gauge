@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SwiftUI
 import Testing
@@ -53,7 +54,11 @@ struct PaceTests {
         let row = try row(Fixture.fiveHour(72, pace: Fixture.pace("lasts", projected: 72)))
         #expect(row.glyph == .lasts)
         #expect(row.reason == "At this pace ~72% by reset · resets in 2h 10m")
-        #expect(row.projection == nil)
+        // The projection equals the fill: no dashed segment, no end mark.
+        #expect(row.projection == 0.72)
+        let geometry = MeterGeometry(fraction: row.fraction, projection: row.projection, width: 200)
+        #expect(geometry.projection == nil)
+        #expect(geometry.endMark == nil)
     }
 
     @Test func thePaceIsPreferredOverThePlainRule() throws {
@@ -79,9 +84,10 @@ struct PaceTests {
         let row = try #require(PanelText.rows(attention[0], now: now).first)
         #expect(row.glyph == .runsOut)
         #expect(row.reason == "Too early to project a pace · already at 85% · resets in 2h 10m")
-        #expect(row.accessibilityValue == "runs out before reset, 85% used, too early to project a pace, resets in 2 h 10 min")
-        #expect(Bar.accessibilityValue(attention, now: now)
-            .hasPrefix("Claude Code, 5-hour limit, 85% used, runs out before reset, too early to project a pace, resets in 2 h 10 min"))
+        #expect(row.accessibilityValue
+            == "runs out before reset, 85% used, too early to project a pace, no run-out estimate yet, resets in 2 h 10 min")
+        #expect(Bar.accessibilityValue(attention, now: now).hasPrefix(
+            "Claude Code, 5-hour limit, 85% used, runs out before reset, too early to project a pace, no run-out estimate yet, resets in 2 h 10 min"))
         #expect(row.projection == nil)
     }
 
@@ -126,38 +132,57 @@ struct PaceTests {
 
     // MARK: CDO blocker: attention never without its reason
 
-    /// Every way a row can be in attention, with or without a forecast.
-    static var attentionWindows: [[String: Any]] { [
-        Fixture.fiveHour(45, pace: paceAttention),
-        Fixture.fiveHour(45, pace: Fixture.pace("runsOut", projected: 137)),
-        Fixture.fiveHour(85, pace: Fixture.pace("runsOut", basis: "early")),
-        Fixture.fiveHour(70, pace: Fixture.pace("runsOut", projected: 85, pending: "lasts")),
-        Fixture.fiveHour(85),
-        Fixture.window("five_hour", minutes: 300, pct: 85, resetIn: nil),
+    /// Every way a row can be in attention, with or without a forecast: the
+    /// window, then exactly what the row shows, what VoiceOver reads for the
+    /// row, and the Claude Code part of the item's value.
+    static var attentionCases: [(window: [String: Any], reason: String, rowValue: String, itemValue: String)] { [
+        (Fixture.fiveHour(45, pace: paceAttention),
+         "At this pace it runs out in ~1h 17m · resets in 2h 10m",
+         "runs out before reset, 45% used, at this pace it runs out in about 1 h 17 min, resets in 2 h 10 min",
+         "Claude Code, 5-hour limit, 45% used, runs out before reset, runs out in about 1 h 17 min, resets in 2 h 10 min"),
+        (Fixture.fiveHour(45, pace: Fixture.pace("runsOut", projected: 137)),
+         "At this pace it runs out before reset · resets in 2h 10m",
+         "runs out before reset, 45% used, at this pace it runs out before reset, resets in 2 h 10 min",
+         "Claude Code, 5-hour limit, 45% used, runs out before reset, no run-out estimate yet, resets in 2 h 10 min"),
+        (Fixture.fiveHour(85, pace: Fixture.pace("runsOut", basis: "early")),
+         "Too early to project a pace · already at 85% · resets in 2h 10m",
+         "runs out before reset, 85% used, too early to project a pace, no run-out estimate yet, resets in 2 h 10 min",
+         "Claude Code, 5-hour limit, 85% used, runs out before reset, too early to project a pace, no run-out estimate yet, resets in 2 h 10 min"),
+        (Fixture.fiveHour(70, pace: Fixture.pace("runsOut", projected: 85, pending: "lasts")),
+         "Pace slowed: at this pace ~85% by reset · resets in 2h 10m. Glyph changes if the next reading agrees.",
+         "runs out before reset, 70% used, pace slowed, at this pace about 85% by reset, no run-out estimate yet, "
+            + "resets in 2 h 10 min, glyph changes if the next reading agrees",
+         "Claude Code, 5-hour limit, 70% used, runs out before reset, no run-out estimate yet, pace slowed, "
+            + "glyph changes if the next reading agrees, resets in 2 h 10 min"),
+        // B2: the first reading forecasting "lasts" keeps the confirmed run-out time while the glyph waits.
+        (Fixture.fiveHour(70, pace: Fixture.pace("runsOut", projected: 85, confirmedIn: 40, pending: "lasts")),
+         "Pace slowed: at this pace ~85% by reset (was running out in ~40m) · resets in 2h 10m. Glyph changes if the next reading agrees.",
+         "runs out before reset, 70% used, pace slowed, at this pace about 85% by reset, was running out in about 40 min, "
+            + "resets in 2 h 10 min, glyph changes if the next reading agrees",
+         "Claude Code, 5-hour limit, 70% used, runs out before reset, runs out in about 40 min, pace slowed, "
+            + "glyph changes if the next reading agrees, resets in 2 h 10 min"),
+        (Fixture.fiveHour(85),
+         "Already at 85% · resets in 2h 10m",
+         "runs out before reset, 85% used, no run-out estimate yet, resets in 2 h 10 min",
+         "Claude Code, 5-hour limit, 85% used, runs out before reset, no run-out estimate yet, resets in 2 h 10 min"),
+        (Fixture.window("five_hour", minutes: 300, pct: 85, resetIn: nil),
+         "Already at 85% · reset time unknown",
+         "runs out before reset, 85% used, no run-out estimate yet, reset time unknown",
+         "Claude Code, 5-hour limit, 85% used, runs out before reset, no run-out estimate yet, reset time unknown"),
     ] }
 
-    @Test func anAttentionRowAlwaysExplainsItself() throws {
-        for window in Self.attentionWindows {
-            let tools = try claude([window])
+    static var attentionWindows: [[String: Any]] { attentionCases.map { $0.window } }
+
+    @Test func anAttentionRowAlwaysExplainsItselfInWordsAndSpeech() throws {
+        let codex = "Codex, 5-hour limit, 16% used, lasts until reset, resets in 4 h 20 min"
+        for expected in Self.attentionCases {
+            let tools = try claude([expected.window])
             let row = try #require(PanelText.rows(tools[0], now: now).first)
             #expect(row.glyph == .runsOut)
-            let explains = ["runs out", "Already at", "already at", "Pace slowed"].contains { row.reason.contains($0) }
-            #expect(explains, "attention reason without a why: \(row.reason)")
-            #expect(row.reason.contains("resets in") || row.reason.contains("reset time unknown"), "\(row.reason)")
-            // The row's VoiceOver value carries the same reason after the state and %.
-            let prefix = "runs out before reset, \(row.pctText) used, "
-            #expect(row.accessibilityValue.hasPrefix(prefix), "\(row.accessibilityValue)")
-            let spokenReason = row.accessibilityValue.dropFirst(prefix.count)
-            #expect(spokenReason.count > 10, "\(row.accessibilityValue)")
-        }
-    }
-
-    @Test func theItemValueInAttentionCarriesTheRunOutTime() throws {
-        for pace in [Self.paceAttention, Fixture.pace("runsOut", projected: 120, runsOutIn: 95)] {
-            let tools = try claude([Fixture.fiveHour(45, pace: pace)])
-            let value = Bar.accessibilityValue(tools, now: now)
-            #expect(value.contains("runs out before reset, runs out in about "), "\(value)")
-            #expect(value.contains("resets in 2 h 10 min"), "\(value)")
+            #expect(row.reason == expected.reason)
+            #expect(row.accessibilityLabel == "Claude Code, 5-hour limit")
+            #expect(row.accessibilityValue == expected.rowValue)
+            #expect(Bar.accessibilityValue(tools, now: now) == "\(expected.itemValue). \(codex)")
         }
     }
 
@@ -295,6 +320,52 @@ struct MeterRenderTests {
         }
     }
 
+    /// B3: just past 100% (99.8% used, 100.1% projected) the row's meter still
+    /// draws the end mark, though no dashed segment fits.
+    @Test func theEndMarkShowsJustPast100ThroughThePanelRow() throws {
+        let tools = Fixture.tools([try Fixture.report(windows: [
+            Fixture.fiveHour(99.8, pace: Fixture.pace("runsOut", projected: 100.1, runsOutIn: 1)),
+        ])])
+        let row = try #require(PanelText.rows(tools[0], now: Fixture.now).first)
+        #expect(row.projection == 1.001)
+        for theme in Theme.all {
+            let sink = RenderedMeters()
+            let view = PanelContent(tools: tools, updated: nil, now: Fixture.now, theme: theme, animated: false)
+                .overlayPreferenceValue(MeterRegionKey.self) { meters in
+                    GeometryReader { proxy in
+                        let _ = sink.record(meters.map { ($0.id, $0.color, $0.endMark, proxy[$0.bounds]) })
+                        Color.clear
+                    }
+                }
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = Self.scale
+            let bitmap = try Bitmap(try #require(renderer.cgImage))
+            let found = sink.meters.first { $0.0 == "Claude Code, 5-hour limit: meter" }
+            let meter = try #require(found)
+            #expect(meter.2, "the row does not ask for an end mark in \(theme.name)")
+            let above = CGRect(x: meter.3.maxX - MeterGeometry.markWidth, y: meter.3.minY - MeterGeometry.markOverhang,
+                               width: MeterGeometry.markWidth, height: MeterGeometry.markOverhang)
+            let pixels = bitmap.crop(above.applying(CGAffineTransform(scaleX: Self.scale, y: Self.scale)))
+                .pixels(near: meter.1, tolerance: 24).count
+            #expect(pixels >= 4, "no end mark at 99.8% / 100.1% in \(theme.name)")
+        }
+    }
+
+    /// M4: the status item's button carries the label and the value VoiceOver reads (AC-G15).
+    @Test func theStatusItemButtonCarriesTheVoiceOverValue() throws {
+        let tools = Fixture.tools([try Fixture.report(windows: [Fixture.fiveHour(45, pace: PaceTests.paceAttention)])])
+        let button = NSButton(frame: .zero)
+        StatusItemController.apply(
+            tools, now: Fixture.now, theme: Theme(appearance: .light, increaseContrast: false), highlighted: false,
+            height: 22, scale: 2, to: button
+        )
+        let value = button.accessibilityValue() as? String
+        #expect(value == Bar.accessibilityValue(tools, now: Fixture.now))
+        #expect((value ?? "").contains("runs out before reset, runs out in about 1 h 17 min, resets in 2 h 10 min"))
+        #expect(button.accessibilityLabel() == "Harness Gauge, 5-hour limits")
+        #expect(button.image != nil)
+    }
+
     @Test func theEndMarkIsDrawnPast100AndNotBelow() throws {
         for theme in Theme.all {
             let over = try render(projection: 1.372, theme: theme)
@@ -313,6 +384,15 @@ struct MeterRenderTests {
             let plain = try render(projection: nil, theme: theme)
             #expect(statePixels(plain, between, theme: theme) == 0)
         }
+    }
+}
+
+@MainActor
+private final class RenderedMeters {
+    private(set) var meters: [(String, RGB, Bool, CGRect)] = []
+
+    func record(_ meters: [(String, RGB, Bool, CGRect)]) {
+        self.meters = meters
     }
 }
 
