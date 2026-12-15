@@ -157,14 +157,19 @@ export function addReading(readings: Reading[], reading: Reading, kind: LimitKin
 
 /**
  * The window's reading, when it can feed a pace: a known limit with a % in
- * 0-100 and a reset time, stamped no further ahead than the clock skew allows
- * and no older than the history keeps (an old snapshot never re-enters). A window
- * the adapter zeroed because its reset passed has no reset time, so these
- * synthesized readings never enter the history.
+ * 0-100 and a reset time, from a report that says when its data was produced
+ * (dataAsOf), stamped no further ahead than the clock skew allows and no older
+ * than the history keeps (an old snapshot never re-enters). Synthesized values
+ * never enter the history:
+ * - without dataAsOf, the poll time would make a new reading every poll;
+ * - a % the adapter clamped from outside 0-100 (pctOutOfRange) is not a real
+ *   0% or 100%, and could flip the forecast or mark the limit reached;
+ * - a window the adapter zeroed because its reset passed has no reset time.
  */
 export function readingOf(report: HarnessReport, window: QuotaWindow, now: Date): Reading | undefined {
-  if (window.creditBalance || window.usedPct === null || !limitKind(window.windowMinutes) || !window.resetsAt) return undefined;
-  const t = (report.dataAsOf ?? now).getTime();
+  if (window.creditBalance || window.usedPct === null || window.pctOutOfRange || !limitKind(window.windowMinutes)) return undefined;
+  if (!window.resetsAt || !report.dataAsOf) return undefined;
+  const t = report.dataAsOf.getTime();
   const resetsAt = window.resetsAt.getTime();
   if (!isTime(t) || !isTime(resetsAt) || !isPct(window.usedPct)) return undefined;
   if (t > now.getTime() + MAX_CLOCK_SKEW_MS || t < now.getTime() - EXPIRE_AFTER_MS) return undefined;

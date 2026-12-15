@@ -7,6 +7,11 @@ export interface QuotaWindow {
   windowMinutes?: number;
   /** 0-100, already clamped; null when the source has no limit. */
   usedPct: number | null;
+  /**
+   * The source reported a % outside 0-100, so usedPct is only its clamped
+   * value: shown, but never recorded as a reading for the pace forecast.
+   */
+  pctOutOfRange?: boolean;
   /** Prepaid credit balance: exclude from the headline and alerts; use neutral row colors. */
   creditBalance?: boolean;
   resetsAt?: Date;
@@ -71,6 +76,11 @@ export interface Adapter {
 
 /** Thrown for expected, user-fixable conditions; the message is shown as is. */
 export class UnavailableError extends Error {}
+
+/** Whether a source's % is a real reading in 0-100, before any clamping. */
+export function pctInRange(n: number): boolean {
+  return Number.isFinite(n) && n >= 0 && n <= 100;
+}
 
 export function clampPct(n: number): number {
   if (!Number.isFinite(n)) return 0;

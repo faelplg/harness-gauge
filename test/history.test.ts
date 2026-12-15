@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parseClaude } from "../src/adapters/claude.ts";
 import { collectWithPace } from "../src/collect.ts";
 import {
   addReading, EXPIRE_AFTER_MS, loadHistory, saveHistory, updateHistoryFile, type History, type Reading,
@@ -131,6 +132,35 @@ describe("readings", () => {
     // Just inside the retention it still counts.
     const recent = report(-23 * 60, 30, { windows: [old.windows[0]!] });
     expect(readingsOf(record({}, [recent]), "claude:seven_day")).toEqual([reading(-23 * 60, 30, at(5000))]);
+  });
+
+  test("a report that does not say when its data was produced adds no reading, however often it is polled", async () => {
+    const undated = report(0, 30, { dataAsOf: undefined });
+    expect(record({}, [undated])).toEqual({});
+    // Polls a minute apart would each have made a new reading at the poll time.
+    for (let m = 0; m < 4; m++) {
+      const out = await collectWithPace(new Date(at(m)), { historyPath: path }, async () => [undated]);
+      expect(out[0]!.windows[0]!.pace).toBeUndefined();
+    }
+    expect(await readdir(dir)).toEqual([]);
+  });
+
+  test.each([150, -1])("a Claude Code %p%% is shown clamped but never recorded as a reading", (percentUsed) => {
+    const parsed = parseClaude({
+      capturedAt: new Date(at(-1)).toISOString(),
+      rateLimits: [
+        { kind: "five_hour", percentUsed, resetsAt: new Date(reset).toISOString() },
+        { kind: "seven_day", percentUsed: 40, resetsAt: new Date(at(5000)).toISOString() },
+      ],
+    } as never, now);
+    expect(parsed.windows[0]).toMatchObject({ usedPct: percentUsed > 100 ? 100 : 0, pctOutOfRange: true });
+    expect(parsed.windows[1]!.pctOutOfRange).toBeUndefined();
+    const claude: HarnessReport = { harness: "claude", name: "Claude Code", short: "CC", ...parsed };
+    // A history that was lasting at 30%: a synthetic 100% would mark it reached, a synthetic 0% would flatten it.
+    const before: History = { "claude:five_hour": { readings: [reading(-30, 20), reading(-20, 25), reading(-10, 30)], decision: null } };
+    const after = record(before, [claude]);
+    expect(after["claude:five_hour"]!.readings).toEqual(before["claude:five_hour"]!.readings);
+    expect(readingsOf(after, "claude:seven_day")).toEqual([reading(-1, 40, at(5000))]);
   });
 
   test("M3: windows not read for a day are dropped", () => {
@@ -287,6 +317,37 @@ describe("file", () => {
     const keys = Object.keys(JSON.parse(await readFile(path, "utf8")));
     expect(keys.length).toBe(75);
   }, 30_000);
+
+  test.each([150, -1])("end to end: a Codex %p%% is shown clamped, gets no pace and stays out of the saved history", async (pct) => {
+    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    try {
+      const time = Date.now();
+      const resetsAt = Math.floor((time + 3_600_000) / 1000);
+      await Bun.write(join(home, ".codex", "sessions", "session.jsonl"), JSON.stringify({
+        timestamp: new Date(time - 60_000).toISOString(), type: "event_msg",
+        payload: { type: "token_count", rate_limits: {
+          primary: { used_percent: pct, window_minutes: 300, resets_at: resetsAt },
+          secondary: { used_percent: 20, window_minutes: 10080, resets_at: resetsAt + 86_400 },
+        } },
+      }) + "\n");
+      const child = Bun.spawn([process.execPath, "src/cli.ts", "--no-alerts"], {
+        cwd: root,
+        env: { ...Bun.env, HOME: home, CODEX_HOME: join(home, ".codex"), XDG_CACHE_HOME: join(home, "cache") },
+        stdout: "pipe", stderr: "pipe",
+      });
+      const stdout = await new Response(child.stdout).text();
+      expect(await child.exited).toBe(0);
+      const codex = (JSON.parse(stdout) as HarnessReport[]).find((r) => r.harness === "codex")!;
+      const [primary, secondary] = codex.windows;
+      expect(primary).toMatchObject({ usedPct: pct > 100 ? 100 : 0, pctOutOfRange: true });
+      expect(primary!.pace).toBeUndefined();
+      expect(secondary!.pace).toMatchObject({ state: "lasts", basis: "early" });
+      const saved = JSON.parse(await readFile(join(home, "cache", "quota-pill", "history.json"), "utf8"));
+      expect(Object.keys(saved)).toEqual(["codex:secondary"]);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
 
   test("M1: a history that cannot be written still gives the report, its pace and the CLI's JSON", async () => {
     const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
