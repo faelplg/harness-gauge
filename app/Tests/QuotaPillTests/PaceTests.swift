@@ -343,6 +343,36 @@ struct MeterRenderTests {
         }
     }
 
+    /// Design §6 (2026-12-15): the panel title is the main text colour
+    /// (--lw-paper-fg on paper, --lw-paper on night), never the ember or signal
+    /// accent that reads as part of the "limit reached" alert.
+    @Test func thePanelTitleIsTheMainTextColour() throws {
+        let tools = Fixture.tools([try Fixture.report(windows: [Fixture.fiveHour(100, pace: Fixture.pace("reached", basis: "limit"))])])
+        for theme in Theme.all {
+            let sink = RenderedRegions()
+            let view = PanelContent(tools: tools, updated: nil, now: Fixture.now, theme: theme, animated: false)
+                .overlayPreferenceValue(CaptureRegionKey.self) { regions in
+                    GeometryReader { proxy in
+                        let _ = sink.record(regions.map { ($0.id, $0.color, proxy[$0.bounds]) })
+                        Color.clear
+                    }
+                }
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = Self.scale
+            let bitmap = try Bitmap(try #require(renderer.cgImage))
+            let found = sink.regions.first { $0.0 == "title" }
+            let title = try #require(found)
+            #expect(title.1 == theme.text, "title region declared in \(title.1.hex) in \(theme.name)")
+            let crop = bitmap.crop(title.2.applying(CGAffineTransform(scaleX: Self.scale, y: Self.scale)))
+            let ink = crop.pixels(near: theme.text, tolerance: 3).count
+            #expect(ink >= 40, "title not drawn in the main text colour in \(theme.name)")
+            for accent in [Tokens.signal, Tokens.emberDeep, Tokens.danger] {
+                let tinted = crop.pixels(near: accent, tolerance: 24).count
+                #expect(tinted == 0, "title has \(tinted) pixels near \(accent.hex) in \(theme.name)")
+            }
+        }
+    }
+
     /// B3: just past 100% (99.8% used, 100.1% projected) the row's meter still
     /// draws the end mark, though no dashed segment fits.
     @Test func theEndMarkShowsJustPast100ThroughThePanelRow() throws {

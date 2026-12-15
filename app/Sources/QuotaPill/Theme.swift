@@ -88,8 +88,6 @@ enum Tokens {
     // them here if the PR changes.
     /// --lw-paper-warn.
     static let paperWarn = RGB(hex: 0x8A5A00)
-    /// --lw-paper-accent-fg: alias of --lw-ember-deep.
-    static let paperAccentFg = emberDeep
     /// --lw-state-neutral: paper at 70% over night, flattened.
     static let stateNeutral = RGB(hex: 0xB4AF9F)
     /// --lw-paper-state-neutral: ink at 72% over paper, flattened.
@@ -151,8 +149,6 @@ struct Theme: Equatable, Sendable {
     }
     /// Focus ring: --lw-focus (gold) or --lw-paper-focus (ink).
     var focus: RGB { dark ? Tokens.gold : Tokens.ink }
-    /// Product name only, never a state: --lw-signal or --lw-paper-accent-fg.
-    var accent: RGB { dark ? Tokens.signal : Tokens.paperAccentFg }
     /// Neutral data states: --lw-state-neutral or --lw-paper-state-neutral.
     var neutral: RGB { dark ? Tokens.stateNeutral : Tokens.paperStateNeutral }
 
@@ -181,7 +177,7 @@ struct Theme: Equatable, Sendable {
 
     /// Every colour the panel uses for text.
     var textColors: [(name: String, rgb: RGB)] {
-        [("text", text), ("muted", muted), ("accent", accent)]
+        [("text", text), ("muted", muted)]
     }
 
     /// Every non-text colour the panel draws that must reach 3:1 against the surface.

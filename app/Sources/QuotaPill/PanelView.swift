@@ -102,10 +102,12 @@ struct PanelContent: View {
 
     private var header: some View {
         HStack(spacing: 8) {
+            // The product name is neutral text: an ember or signal title read as
+            // part of the "limit reached" alert (design-section §6, 2026-12-15).
             Text("Harness Gauge")
                 .font(Typography.title)
-                .foregroundStyle(theme.accent.color)
-                .captureRegion("title", theme.accent)
+                .foregroundStyle(theme.text.color)
+                .captureRegion("title", theme.text)
             Spacer(minLength: 8)
             if let updated {
                 Text(updated)
