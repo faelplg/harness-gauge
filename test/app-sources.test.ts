@@ -63,6 +63,52 @@ describe("type sizes (AC-G19)", () => {
     expect(size("titleSize")).toBeGreaterThanOrEqual(13);
     expect(size("secondarySize")).toBeGreaterThanOrEqual(11);
   });
+
+  // AC-G19: each role's font is built from its size, so a call site using the
+  // right role gets the right minimum.
+  test("each typography role uses the size of its tier", async () => {
+    const theme = await Bun.file(join(sources, "Theme.swift")).text();
+    const roleSize = (role: string) => theme.match(new RegExp(`static let ${role} = Font\\.system\\(size: (\\w+)`))?.[1];
+    expect(roleSize("title")).toBe("titleSize");
+    for (const role of ["primary", "primaryRegular", "bar"]) expect({ role, size: roleSize(role) }).toEqual({ role, size: "primarySize" });
+    for (const role of ["secondary", "secondaryStrong"]) expect({ role, size: roleSize(role) }).toEqual({ role, size: "secondarySize" });
+  });
+
+  // Primary: title, tool names, row labels, % (>= 13 pt). Secondary: reason and
+  // reset lines, "Updated …", legend, data age and other notes (>= 11 pt).
+  test.each([
+    ["PanelView.swift", 'Text("Harness Gauge")', "title"],
+    ["PanelView.swift", "Text(status.tool.name)", "primary"],
+    ["PanelView.swift", "Text(row.kind.title)", "primary"],
+    ["PanelView.swift", "Text(row.pctText)", "primary"],
+    ["PanelView.swift", "Text(PanelText.emptyTitle)", "primary"],
+    ["PanelView.swift", "Text(title)", "primary"],
+    ["BarView.swift", "Text(text)", "bar"],
+    ["PanelView.swift", "Text(row.reason)", "secondary"],
+    ["PanelView.swift", "Text(updated)", "secondary"],
+    ["PanelView.swift", "Text(lastReading.map", "secondary"],
+    ["PanelView.swift", "Text(PanelText.oldNotice(", "secondary"],
+    ["PanelView.swift", "Text(PanelText.weeklyOnlyLine(", "secondary"],
+    ["PanelView.swift", "Text(PanelText.emptyBody)", "secondary"],
+    ["PanelView.swift", 'Text("Reading usage…")', "secondary"],
+    ["PanelView.swift", "Text(line)", "secondary"],
+    ["PanelView.swift", 'Text("\\(status.tool.name): \\(message)")', "secondary"],
+  ])("%s %s uses Typography.%s", async (file, call, role) => {
+    const text = await Bun.file(join(sources, file)).text();
+    const start = text.indexOf(call);
+    expect(start).toBeGreaterThan(-1);
+    expect(text.indexOf(call, start + 1)).toBe(-1);
+    const next = text.indexOf("Text(", start + call.length);
+    const modifiers = text.slice(start, next === -1 ? undefined : next);
+    expect(modifiers.match(/\.font\(Typography\.(\w+)\)/)?.[1]).toBe(role);
+  });
+
+  test("the legend's text inherits Typography.secondary from its grid", async () => {
+    const panel = await Bun.file(join(sources, "PanelView.swift")).text();
+    const legend = panel.slice(panel.indexOf("private var legend: some View"), panel.indexOf("static func legendText"));
+    expect(legend).toContain("Text(Self.legendText(kind))");
+    expect(legend.match(/\.font\(Typography\.(\w+)\)/g)).toEqual([".font(Typography.secondary)"]);
+  });
 });
 
 describe("r2 surface", () => {
