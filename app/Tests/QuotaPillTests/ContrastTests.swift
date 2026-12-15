@@ -74,6 +74,19 @@ struct ContrastTests {
         }
     }
 
+    /// The loading dots stay >= 3:1 at every point of their pulse, in every panel theme.
+    @Test func theLoadingPulseNeverDropsBelowThree() {
+        let samples = (0..<240).map { Date(timeIntervalSinceReferenceDate: 1_000 + Double($0) * 0.01) }
+        let opacities = samples.flatMap(LoadingGlyph.opacities)
+        let faintest = opacities.min() ?? 0
+        #expect(faintest >= LoadingGlyph.minOpacity - 0.0001)
+        #expect((opacities.max() ?? 0) <= 1)
+        for theme in Theme.all {
+            let dot = theme.tint(.loading).over(theme.surface, alpha: faintest)
+            #expect(dot.contrast(with: theme.surface) >= 3, "faintest dot in \(theme.name): \(dot.contrast(with: theme.surface))")
+        }
+    }
+
     @Test func dataStatesUseTheNeutralColourAndNeverAQuotaColour() {
         for theme in Theme.all {
             let quota = [GlyphKind.lasts, .runsOut, .reached].map(theme.tint)

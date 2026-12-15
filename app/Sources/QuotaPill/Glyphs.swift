@@ -127,12 +127,17 @@ struct LoadingGlyph: View {
         }
     }
 
-    /// Each dot pulses between .35 and 1 over 1.2 s, 0.2 s after the previous one.
-    static func opacities(at date: Date) -> [Double] {
+    /// The faintest a dot gets. The neutral colour at this opacity over either
+    /// panel surface stays >= 3:1 (it needs .67 on paper, .51 on night).
+    nonisolated static let minOpacity = 0.75
+
+    /// Each dot pulses between `minOpacity` and 1 over 1.2 s, 0.2 s after the previous one.
+    nonisolated static func opacities(at date: Date) -> [Double] {
         let t = date.timeIntervalSinceReferenceDate
         return (0..<3).map { index in
-            let phase = ((t - Double(index) * 0.2) / 1.2).truncatingRemainder(dividingBy: 1)
-            return 0.35 + 0.65 * (0.5 - 0.5 * cos(2 * .pi * phase))
+            var phase = ((t - Double(index) * 0.2) / 1.2).truncatingRemainder(dividingBy: 1)
+            if phase < 0 { phase += 1 }
+            return minOpacity + (1 - minOpacity) * (0.5 - 0.5 * cos(2 * .pi * phase))
         }
     }
 }
