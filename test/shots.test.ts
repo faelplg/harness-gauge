@@ -138,6 +138,18 @@ describe("clearing an earlier run", () => {
     }
   });
 
+  test("refuses another tool's manifest even when it lists only shot-named PNGs", async () => {
+    const dir = await folder({
+      "panel-lasts-light.png": "theirs",
+      "manifest.json": JSON.stringify({ files: [{ file: "panel-lasts-light.png" }] }),
+    });
+    try {
+      await expectRefusedUntouched(dir, "manifest.json");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test.each([
     ["a non-PNG", "notes.txt"],
     ["a path into a subfolder", "sub/panel-lasts-light.png"],
