@@ -60,6 +60,9 @@ final class QuotaStore {
             } catch {
                 reports = []
                 failure = error.localizedDescription
+                // The panel says only "Couldn't check usage. Try Refresh."; the
+                // technical cause goes to the log for diagnosis.
+                NSLog("Harness Gauge: usage check failed: %@", error.localizedDescription)
             }
         }
     }

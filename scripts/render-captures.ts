@@ -83,8 +83,10 @@ const scenarios = [
   // Slice 1 of #34 (AC22, AC23, AC25), for the design review:
   // (i) Claude Code old data, with its age.
   { name: "claude-old", reports: [plain("claude", [window(fiveHour("five_hour", 0, []), 40), window(weekly("seven_day", 3000, []), 55)], { status: "stale", dataAsOf: minutesAgo(3 * 24 * 60), staleAge: "3d" }), codexOK] },
-  // (ii) An invalid Claude Code value, as the collector reports it: unavailable, never 0%.
-  { name: "invalid-value", reports: [plain("claude", [], { status: "unavailable", message: "Claude Code recorded an invalid usage percentage. Use Claude Code to refresh it." }), codexOK] },
+  // (ii) An invalid Claude Code value, as the collector reports it: the error state, never 0% and never empty.
+  { name: "invalid-value", reports: [plain("claude", [], { status: "invalid", message: "Claude Code sent a reading the app couldn't understand." }), codexOK], lastReadings: { claude: minutesAgo(2 * 60), codex: minutesAgo(2) } },
+  // A Claude Code limit without its kind: the error state with its own cause.
+  { name: "claude-no-kind", reports: [plain("claude", [], { status: "invalid", message: "Claude Code saved a limit without saying if it's 5-hour or weekly. Use Claude Code once to refresh it." }), codexOK] },
   // (iii) The collector run failed after readings were shown: no old numbers, only their age.
   { name: "collector-failure", reports: [], failure: "The collector exited with code 1.", lastReadings: { claude: minutesAgo(2 * 60), codex: minutesAgo(2 * 60) } },
   { name: "loading", reports: [], loading: true },

@@ -1,7 +1,8 @@
 import Foundation
 
 enum ReportStatus: String, Decodable {
-    case ok, stale, unavailable, error
+    /// unavailable: nothing to read yet. invalid: a reading that cannot be used.
+    case ok, stale, unavailable, invalid, error
 
     init(from decoder: Decoder) throws {
         self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unavailable
@@ -75,7 +76,7 @@ extension HarnessReport {
         case harness, name, status, plan, windows, message, dataAsOf, staleAge
     }
 
-    /// A malformed window makes the report unavailable instead of failing the
+    /// A malformed window makes the report invalid instead of failing the
     /// whole collector run. It is not skipped: without it the tool could show
     /// the wrong limit, or a weekly-only account, as current (AC3). So does a
     /// "windows" that is not a list, and a 5-hour or weekly window without a
@@ -98,11 +99,11 @@ extension HarnessReport {
             } ? windows.compactMap { $0 } : nil
         }
         let malformed = valid == nil
-        status = malformed ? .unavailable : try c.decode(ReportStatus.self, forKey: .status)
+        status = malformed ? .invalid : try c.decode(ReportStatus.self, forKey: .status)
         plan = try? c.decodeIfPresent(String.self, forKey: .plan)
         windows = valid ?? []
         message = malformed
-            ? "\(name) sent a reading the app could not read."
+            ? "\(name) sent a reading the app couldn't understand."
             : try? c.decodeIfPresent(String.self, forKey: .message)
         dataAsOf = try? c.decodeIfPresent(Date.self, forKey: .dataAsOf)
         staleAge = try? c.decodeIfPresent(String.self, forKey: .staleAge)

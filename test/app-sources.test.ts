@@ -82,7 +82,6 @@ describe("type sizes (AC-G19)", () => {
     ["PanelView.swift", "Text(row.kind.title)", "primary"],
     ["PanelView.swift", "Text(row.pctText)", "primary"],
     ["PanelView.swift", "Text(PanelText.emptyTitle)", "primary"],
-    ["PanelView.swift", "Text(title)", "primary"],
     ["BarView.swift", "Text(text)", "bar"],
     ["PanelView.swift", "Text(row.reason)", "secondary"],
     ["PanelView.swift", "Text(checked)", "secondary"],
@@ -91,7 +90,7 @@ describe("type sizes (AC-G19)", () => {
     ["PanelView.swift", "Text(PanelText.weeklyOnlyLine(", "secondary"],
     ["PanelView.swift", "Text(PanelText.emptyBody)", "secondary"],
     ["PanelView.swift", 'Text("Reading usage…")', "secondary"],
-    ["PanelView.swift", "Text(line)", "secondary"],
+    ["PanelView.swift", 'Text(hint ?? "Use', "secondary"],
     ["PanelView.swift", "Text(hint)", "secondary"],
   ])("%s %s uses Typography.%s", async (file, call, role) => {
     const text = await Bun.file(join(sources, file)).text();
@@ -215,10 +214,29 @@ describe("freshness wiring (#34 slice 1, design §4.7)", () => {
     expect(render).toMatch(/Status\.tools\([\s\S]*?lastReadings: store\.lastReadings[\s\S]*?\)/);
   });
 
+  test("the live panel tells the header when the whole check failed", async () => {
+    const live = structBody(await Bun.file(join(sources, "PanelView.swift")).text(), "PanelView");
+    expect(live).toMatch(/lastAttempt: store\.lastAttempt,\s*checkFailed: store\.failure != nil,/);
+    // "Couldn't check usage. Try Refresh." does not fit beside the title: it wraps, never truncates.
+    const panel = await Bun.file(join(sources, "PanelView.swift")).text();
+    const header = panel.slice(panel.indexOf("private var header: some View"), panel.indexOf("private var divider"));
+    expect(header).toMatch(/Text\(checked\)[^\n]*\n(?:\s+(?:\.|\/\/)[^\n]*\n)*?\s+\.fixedSize\(horizontal: false, vertical: true\)/);
+  });
+
+  test("\"No usage found yet\" is only the shared empty state, and old rows have no separate banner", async () => {
+    const panel = await Bun.file(join(sources, "PanelView.swift")).text();
+    expect(panel.split("PanelText.emptyTitle").length - 1).toBe(1);
+    const empty = panel.slice(panel.indexOf("private var emptyState: some View"), panel.indexOf("private var legend"));
+    expect(empty).toContain("Text(PanelText.emptyTitle)");
+    for (const { name, text } of await swiftSources()) {
+      expect({ name, banner: text.includes("No new reading for") || text.includes("oldNotice") }).toEqual({ name, banner: false });
+    }
+  });
+
   test("VoiceOver hears the header and the data-age line with the durations spelled out", async () => {
     const panel = await Bun.file(join(sources, "PanelView.swift")).text();
     const header = panel.slice(panel.indexOf("private var header: some View"), panel.indexOf("private var divider"));
-    expect(header).toMatch(/Text\(checked\)[\s\S]*?\.accessibilityLabel\(\s*PanelText\.checked\([^)]*spoken: true\)/);
+    expect(header).toMatch(/Text\(checked\)[\s\S]*?\.accessibilityLabel\(\s*PanelText\.checked\([^)]*spoken: true\s*\)/);
     const section = structBody(panel, "ToolSection");
     expect(section).toMatch(/\.accessibilityLabel\(\s*\[status\.tool\.name, PanelText\.dataAge\(status, now: now, spoken: true\)\]/);
   });

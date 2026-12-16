@@ -187,10 +187,10 @@ struct StatusTests {
         let rows = PanelText.rows(status, now: now)
         #expect(rows.map(\.pctText) == ["62%", "44%"])
         #expect(rows.allSatisfy { $0.isOld && $0.glyph == .old })
-        #expect(rows.map(\.reason) == ["Last reading 3d ago · not current", "Last reading 3d ago · not current"])
-        #expect(rows.map(\.accessibilityValue) == [
-            "old data, 62% used, last reading 3 days ago", "old data, 44% used, last reading 3 days ago",
-        ])
+        // The age is shown once, on the tool's data-age line; the rows have no reason line.
+        #expect(rows.map(\.reason) == ["", ""])
+        #expect(PanelText.dataAge(status, now: now) == "Last reading 3d ago · numbers are old")
+        #expect(rows.map(\.accessibilityValue) == ["old data, 62% used", "old data, 44% used"])
         for theme in Theme.all {
             #expect(theme.tint(.old) == theme.neutral)
             #expect(![GlyphKind.lasts, .runsOut, .reached].map(theme.tint).contains(theme.tint(.old)))
@@ -259,9 +259,10 @@ struct StatusTests {
         #expect(Bar.accessibilityValue(tools, now: now).hasPrefix("Claude Code, 5-hour limit, 45% used, lasts until reset, reset time unknown"))
     }
 
-    @Test func theErrorStateNamesTheCauseAndNoDoctorHint() throws {
-        let tools = Fixture.tools([try Fixture.report("codex", status: "error", windows: [], minutesAgo: nil, message: "Couldn't read the Codex session log.")])
-        #expect(tools[1].data == .error(cause: "Couldn't read the Codex session log.", lastReading: nil))
+    @Test func aCollectorErrorShowsNoInternalCauseAndNoDoctorHint() throws {
+        // The collector's own error text ("Query timed out.", an exception) is not plain words: no cause line.
+        let tools = Fixture.tools([try Fixture.report("codex", status: "error", windows: [], minutesAgo: nil, message: "Query timed out.")])
+        #expect(tools[1].data == .error(cause: nil, lastReading: nil))
         #expect(!Bar.accessibilityValue(tools, now: now).contains("doctor"))
     }
 }

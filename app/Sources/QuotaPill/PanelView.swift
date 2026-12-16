@@ -47,6 +47,7 @@ struct PanelView: View {
                     failure: store.failure, lastAttempt: store.lastAttempt, lastReadings: store.lastReadings
                 ),
                 lastAttempt: store.lastAttempt,
+                checkFailed: store.failure != nil,
                 now: context.date,
                 theme: model.theme,
                 isRefreshing: store.isLoading,
@@ -67,6 +68,8 @@ struct PanelContent: View {
     let tools: [ToolStatus]
     /// When the app last tried to read usage; the header reports it (§4.7).
     let lastAttempt: Date?
+    /// The last check failed as a whole; the header says so instead of its time.
+    var checkFailed = false
     let now: Date
     let theme: Theme
     var isRefreshing = false
@@ -143,13 +146,21 @@ struct PanelContent: View {
                 .foregroundStyle(theme.text.color)
                 .captureRegion("title", theme.text)
             Spacer(minLength: 8)
-            if let checked = PanelText.checked(lastAttempt: lastAttempt, isRefreshing: isRefreshing, now: now) {
+            if let checked = PanelText.checked(
+                lastAttempt: lastAttempt, isRefreshing: isRefreshing, checkFailed: checkFailed, now: now
+            ) {
                 Text(checked)
                     .font(Typography.secondary)
                     .foregroundStyle(theme.muted.color)
+                    // "Couldn't check usage. Try Refresh." does not fit beside the
+                    // title: it wraps to two lines, never truncates.
+                    .multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
                     .captureRegion("checked", theme.muted)
                     .accessibilityLabel(
-                        PanelText.checked(lastAttempt: lastAttempt, isRefreshing: isRefreshing, now: now, spoken: true) ?? checked
+                        PanelText.checked(
+                            lastAttempt: lastAttempt, isRefreshing: isRefreshing, checkFailed: checkFailed, now: now, spoken: true
+                        ) ?? checked
                     )
             }
             RefreshButton(theme: theme, isActive: isRefreshing, isFocused: focus == .refresh, action: onRefresh)
@@ -278,14 +289,26 @@ private struct ToolSection<FocusValue: Hashable>: View {
         case .error(let cause, _):
             // "Couldn't read usage" and the last reading are in the line under
             // the name, the last attempt in the header: here only the cause.
-            Text(cause)
-                .font(Typography.secondary)
-                .foregroundStyle(theme.muted.color)
-                .captureRegion("\(status.tool.name) cause", theme.muted)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.leading, 20)
+            if let cause {
+                Text(cause)
+                    .font(Typography.secondary)
+                    .foregroundStyle(theme.muted.color)
+                    .captureRegion("\(status.tool.name) cause", theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 20)
+            }
         case .notFound(let hint):
-            message(glyph: .empty, title: PanelText.emptyTitle, lines: [hint ?? "Use \(status.tool.name) once and it shows up here."])
+            // "No usage found yet" is only for the shared empty state, when no
+            // tool was found at all; here the tool's own hint.
+            HStack(alignment: .top, spacing: 6) {
+                GlyphView(kind: .empty, color: theme.tint(.empty).color)
+                Text(hint ?? "Use \(status.tool.name) once and it shows up here.")
+                    .font(Typography.secondary)
+                    .foregroundStyle(theme.muted.color)
+                    .captureRegion("\(status.tool.name) note", theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
         case .current, .old:
             if status.weeklyOnly {
                 Text(PanelText.weeklyOnlyLine(status.tool))
@@ -305,26 +328,6 @@ private struct ToolSection<FocusValue: Hashable>: View {
                     .focused(focus, equals: id)
             }
         }
-    }
-
-    private func message(glyph: GlyphKind, title: String, lines: [String]) -> some View {
-        HStack(alignment: .top, spacing: 6) {
-            GlyphView(kind: glyph, color: theme.tint(glyph).color)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(Typography.primary)
-                    .foregroundStyle(theme.text.color)
-                    .captureRegion("\(status.tool.name) message title", theme.text)
-                ForEach(lines, id: \.self) { line in
-                    Text(line)
-                        .font(Typography.secondary)
-                        .foregroundStyle(theme.muted.color)
-                        .captureRegion("\(status.tool.name) message: \(line)", theme.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
-        .accessibilityElement(children: .combine)
     }
 
     private func skeleton(width: CGFloat) -> some View {
@@ -367,12 +370,15 @@ private struct LimitRow: View {
                 .padding(.leading, 20)
                 .padding(.trailing, 6)
             // Pending and early reasons run to two lines; they wrap, never truncate.
-            Text(row.reason)
-                .font(Typography.secondary)
-                .foregroundStyle(theme.muted.color)
-                .fixedSize(horizontal: false, vertical: true)
-                .captureRegion("\(row.accessibilityLabel): reason", theme.muted)
-                .padding(.leading, 20)
+            // Old rows have none: their age is on the tool's data-age line.
+            if !row.reason.isEmpty {
+                Text(row.reason)
+                    .font(Typography.secondary)
+                    .foregroundStyle(theme.muted.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .captureRegion("\(row.accessibilityLabel): reason", theme.muted)
+                    .padding(.leading, 20)
+            }
         }
         .padding(.vertical, 6)
         .padding(.horizontal, 4)

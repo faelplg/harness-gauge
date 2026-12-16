@@ -151,8 +151,12 @@ enum ToolData: Equatable, Sendable {
     case current([Limit], lastReading: Date)
     /// The last reading is older than `Status.staleAfter`; its numbers are not current.
     case old([Limit], lastReading: Date?)
-    /// The read failed. Old numbers are not kept, only when the last good reading was.
-    case error(cause: String, lastReading: Date?)
+    /// The read failed, or gave a reading that cannot be used. Old numbers are
+    /// not kept, only when the last good reading was. The cause is a plain
+    /// sentence for the panel, nil when there is none to give (the header
+    /// already says the whole check failed, or the collector's own error text
+    /// is not plain words).
+    case error(cause: String?, lastReading: Date?)
     /// No usage for this tool on this Mac, with the collector's hint.
     case notFound(message: String?)
 }
@@ -228,13 +232,17 @@ enum Status {
         for tool: Tool, report: HarnessReport?, now: Date, failure: String?, lastAttempt: Date?, lastReading: Date?
     ) -> ToolData {
         guard let report else {
-            if let failure { return .error(cause: failure, lastReading: lastReading) }
+            if failure != nil { return .error(cause: nil, lastReading: lastReading) }
             if lastAttempt == nil { return .loading }
             return .notFound(message: "The last refresh returned no \(tool.name) reading.")
         }
         switch report.status {
         case .error:
-            return .error(cause: report.message ?? "The collector failed.", lastReading: lastReading)
+            return .error(cause: nil, lastReading: lastReading)
+        case .invalid:
+            return .error(
+                cause: report.message ?? "\(tool.name) sent a reading the app couldn't understand.", lastReading: lastReading
+            )
         case .unavailable:
             return .notFound(message: report.message)
         case .ok, .stale:
@@ -354,15 +362,14 @@ enum PanelText {
                     accessibilityValue: "\(limit.state.phrase), \(Format.pct(limit.pct)) used, \(reason.spoken)"
                 )
             }
-        case .old(let limits, let lastReading):
-            let age = lastReading.map { "Last reading \(Format.ago($0, now: now))" } ?? "Age unknown"
-            let spokenAge = lastReading.map { "last reading \(Format.ago($0, now: now, spoken: true))" } ?? "age unknown"
+        case .old(let limits, _):
+            // The age is on the tool's data-age line, once; the rows do not repeat it.
             return limits.map { limit in
                 LimitRowModel(
                     kind: limit.kind, glyph: .old, pctText: Format.pct(limit.pct),
-                    reason: "\(age) · not current", fraction: limit.pct / 100, isOld: true,
+                    reason: "", fraction: limit.pct / 100, isOld: true,
                     accessibilityLabel: "\(name), \(limit.kind.phrase)",
-                    accessibilityValue: "old data, \(Format.pct(limit.pct)) used, \(spokenAge)"
+                    accessibilityValue: "old data, \(Format.pct(limit.pct)) used"
                 )
             }
         default:
@@ -372,11 +379,17 @@ enum PanelText {
 
     /// The header line (design §4.7): when the app last tried to read usage,
     /// whether it worked or not. It never says how old the numbers are.
-    /// "Refreshing…" while reading, then "Checked 4 min ago".
-    static func checked(lastAttempt: Date?, isRefreshing: Bool, now: Date, spoken: Bool = false) -> String? {
+    /// "Refreshing…" while reading (the first load too), then "Checked 4 min
+    /// ago", or "Couldn't check usage. Try Refresh." when the check failed.
+    static func checked(
+        lastAttempt: Date?, isRefreshing: Bool, checkFailed: Bool = false, now: Date, spoken: Bool = false
+    ) -> String? {
         if isRefreshing { return "Refreshing…" }
+        if checkFailed { return checkFailedLine }
         return lastAttempt.map { "Checked \(Format.ago($0, now: now, spoken: spoken))" }
     }
+
+    static let checkFailedLine = "Couldn't check usage. Try Refresh."
 
     /// The line under a tool's name (design §4.7): the age of its last good
     /// reading. "Updated 12 min ago" (fresh), "Last reading 3d ago · numbers

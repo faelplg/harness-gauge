@@ -116,11 +116,10 @@ struct FreshnessTests {
         }
     }
 
-    @Test func anInvalidValueShowsAsUnavailableNeverAsZeroPercent() throws {
+    @Test func anInvalidValueIsTheErrorStateNeverZeroPercentOrEmpty() throws {
         // As the collector reports it (AC23).
         let invalid = try Fixture.report(
-            status: "unavailable", windows: [], minutesAgo: nil,
-            message: "Claude Code recorded an invalid usage percentage. Use Claude Code to refresh it."
+            status: "invalid", windows: [], minutesAgo: nil, message: "Claude Code sent a reading the app couldn't understand."
         )
         // As a malformed window would reach the app.
         let malformed = try Fixture.report(windows: [Fixture.window("five_hour", minutes: 300, pct: nil)
@@ -128,8 +127,10 @@ struct FreshnessTests {
         for report in [invalid, malformed] {
             let tools = Fixture.tools([report, try Fixture.report("codex")])
             let segment = Bar.segments(tools)[0]
-            #expect(segment == BarSegment(tool: .claude, glyph: .empty, text: "–"))
-            #expect(Bar.accessibilityValue(tools, now: now).hasPrefix("Claude Code, no usage found. Codex, "))
+            #expect(segment == BarSegment(tool: .claude, glyph: .error, text: "–"))
+            #expect(tools[0].data == .error(cause: "Claude Code sent a reading the app couldn't understand.", lastReading: nil))
+            #expect(PanelText.dataAge(tools[0], now: now) == "Couldn't read usage · no reading yet")
+            #expect(Bar.accessibilityValue(tools, now: now).hasPrefix("Claude Code, couldn't read usage, no reading yet. Codex, "))
             #expect(!Bar.accessibilityValue(tools, now: now).contains("0%"))
             #expect(PanelText.rows(tools[0], now: now).isEmpty)
         }
@@ -184,7 +185,7 @@ struct FreshnessTests {
             reports: store.reports, now: now, failure: store.failure,
             lastAttempt: store.lastAttempt, lastReadings: store.lastReadings
         )[0]
-        #expect(status.data == .error(cause: "Query timed out.", lastReading: good.dataAsOf))
+        #expect(status.data == .error(cause: nil, lastReading: good.dataAsOf))
         #expect(Bar.segments([status])[0] == BarSegment(tool: .claude, glyph: .error, text: "–"))
     }
 
@@ -232,5 +233,79 @@ struct FreshnessTests {
             "Claude Code recorded an invalid usage percentage. Use Claude Code to refresh it.",
             "Codex: No session in the last 8 days.",
         ])
+    }
+
+    // MARK: Round 3: UXbot copy and states (design §4.2, §4.7)
+
+    @Test func oldDataWithNoKnownTimeSaysSo() throws {
+        let undated = try Fixture.report(minutesAgo: nil)
+        let status = Fixture.tools([undated])[0]
+        guard case .old(_, lastReading: nil) = status.data else {
+            Issue.record("expected old data with no time, got \(status.data)")
+            return
+        }
+        #expect(PanelText.dataAge(status, now: now) == "Last reading time unknown · numbers are old")
+        #expect(PanelText.dataAge(status, now: now, spoken: true) == "Last reading time unknown, numbers are old")
+    }
+
+    @Test func aClaudeCodeLimitWithoutAKindIsAnErrorWithItsOwnCause() throws {
+        let cause = "Claude Code saved a limit without saying if it's 5-hour or weekly. Use Claude Code once to refresh it."
+        let invalid = try Fixture.report(status: "invalid", windows: [], minutesAgo: nil, message: cause)
+        let tools = Status.tools(reports: [invalid], now: now, lastAttempt: now, lastReadings: ["claude": ago(2 * 60)])
+        #expect(tools[0].data == .error(cause: cause, lastReading: ago(2 * 60)))
+        #expect(PanelText.dataAge(tools[0], now: now) == "Couldn't read usage · last reading 2h ago")
+        #expect(Bar.segments(tools)[0] == BarSegment(tool: .claude, glyph: .error, text: "–"))
+    }
+
+    @Test func aFailedCheckSaysSoInTheHeaderAndShowsNoInternalCause() throws {
+        #expect(PanelText.checked(lastAttempt: ago(1), isRefreshing: false, checkFailed: true, now: now)
+            == "Couldn't check usage. Try Refresh.")
+        #expect(PanelText.checked(lastAttempt: ago(1), isRefreshing: false, checkFailed: true, now: now, spoken: true)
+            == "Couldn't check usage. Try Refresh.")
+        // A new check in progress still says so.
+        #expect(PanelText.checked(lastAttempt: ago(1), isRefreshing: true, checkFailed: true, now: now) == "Refreshing…")
+        let tools = Status.tools(
+            reports: [], now: now, failure: "The app could not read the collector output.", lastAttempt: now,
+            lastReadings: ["claude": ago(2 * 60)]
+        )
+        #expect(tools.map(\.data) == [.error(cause: nil, lastReading: ago(2 * 60)), .error(cause: nil, lastReading: nil)])
+    }
+
+    @Test func noDataStateShowsTheWordCollector() throws {
+        let failures = ["The app could not read the collector output.", "The collector exited with code 1.",
+                        "Cannot locate the collector. Set QUOTA_PILL_ROOT to the project root."]
+        var texts: [String] = []
+        for failure in failures {
+            let tools = Status.tools(reports: [], now: now, failure: failure, lastAttempt: now, lastReadings: ["claude": ago(5)])
+            texts += [PanelText.checked(lastAttempt: now, isRefreshing: false, checkFailed: true, now: now) ?? ""]
+            texts += tools.compactMap { PanelText.dataAge($0, now: now) } + [Bar.accessibilityValue(tools, now: now)]
+            texts += tools.compactMap { if case .error(let cause?, _) = $0.data { cause } else { nil } }
+        }
+        let collectorError = try Fixture.report("codex", status: "error", windows: [], minutesAgo: nil, message: "The collector failed.")
+        let tools = Fixture.tools([collectorError])
+        texts += tools.compactMap { if case .error(let cause?, _) = $0.data { cause } else { nil } }
+        texts += [Bar.accessibilityValue(tools, now: now)]
+        #expect(!texts.isEmpty)
+        for text in texts {
+            #expect(!text.localizedCaseInsensitiveContains("collector"), "\(text)")
+            #expect(!text.contains("could not"), "\(text)")
+        }
+    }
+
+    @Test func aToolWithNothingRecordedIsNotFoundNotAnError() throws {
+        let nothing = try Fixture.report(
+            "codex", status: "unavailable", windows: [], minutesAgo: nil,
+            message: "No Codex session in the last 8 days. Use Codex once to record one."
+        )
+        let tools = Fixture.tools([try Fixture.report(), nothing])
+        #expect(tools[1].data == .notFound(message: "No Codex session in the last 8 days. Use Codex once to record one."))
+        #expect(Bar.segments(tools)[1] == BarSegment(tool: .codex, glyph: .empty, text: "–"))
+    }
+
+    @Test func theFirstLoadSaysRefreshingWithTheLoadingStateBelow() {
+        let tools = Status.tools(reports: [], now: now, lastAttempt: nil)
+        #expect(tools.map(\.data) == [.loading, .loading])
+        #expect(PanelText.checked(lastAttempt: nil, isRefreshing: true, now: now) == "Refreshing…")
+        #expect(Bar.segments(tools).map(\.glyph) == [.loading, .loading])
     }
 }

@@ -10,7 +10,7 @@ struct DecodingTests {
 
     /// The collector's output before the fix for a Claude limit without a
     /// "kind": the window has no id or label.
-    @Test func aClaudeWindowWithoutAKindMakesClaudeCodeUnavailableAndKeepsCodex() throws {
+    @Test func aClaudeWindowWithoutAKindIsAClaudeCodeErrorAndKeepsCodex() throws {
         let json = #"""
         [
           {"harness": "claude", "name": "Claude Code", "short": "CC", "status": "ok", "dataAsOf": "2026-10-10T02:59:00Z",
@@ -23,12 +23,12 @@ struct DecodingTests {
         let reports = try Collector.decode(Data(json.utf8))
         let tools = Status.tools(reports: reports, now: now, lastAttempt: now)
         // Claude Code is not shown as a weekly-only account with a current 55%.
-        guard case .notFound = tools[0].data else {
-            Issue.record("Claude Code should be unavailable, got \(tools[0].data)")
+        guard case .error(cause: "Claude Code sent a reading the app couldn't understand.", lastReading: nil) = tools[0].data else {
+            Issue.record("Claude Code should be an error, got \(tools[0].data)")
             return
         }
         #expect(Bar.segments(tools) == [
-            BarSegment(tool: .claude, glyph: .empty, text: "–"),
+            BarSegment(tool: .claude, glyph: .error, text: "–"),
             BarSegment(tool: .codex, glyph: .lasts, text: "42%"),
         ])
     }
@@ -60,7 +60,7 @@ struct DecodingTests {
     """#
 
     @Test(arguments: [#""usedPct": null"#, #""detail": "no usedPct""#])
-    func aFiveHourWindowWithoutAPercentMakesTheToolUnavailable(usedPct: String) throws {
+    func aFiveHourWindowWithoutAPercentIsAnError(usedPct: String) throws {
         let tools = try decode("""
         [
           {"harness": "claude", "name": "Claude Code", "status": "ok", "dataAsOf": "2026-10-10T02:59:00Z",
@@ -70,14 +70,14 @@ struct DecodingTests {
         ]
         """)
         // Not a weekly-only account with a current 55%.
-        #expect(tools[0].data == .notFound(message: "Claude Code sent a reading the app could not read."))
+        #expect(tools[0].data == .error(cause: "Claude Code sent a reading the app couldn't understand.", lastReading: nil))
         #expect(Bar.segments(tools) == [
-            BarSegment(tool: .claude, glyph: .empty, text: "–"),
+            BarSegment(tool: .claude, glyph: .error, text: "–"),
             BarSegment(tool: .codex, glyph: .lasts, text: "42%"),
         ])
     }
 
-    @Test func aWeeklyWindowWithoutAPercentMakesTheToolUnavailable() throws {
+    @Test func aWeeklyWindowWithoutAPercentIsAnError() throws {
         let tools = try decode("""
         [
           {"harness": "claude", "name": "Claude Code", "status": "ok", "dataAsOf": "2026-10-10T02:59:00Z",
@@ -86,7 +86,7 @@ struct DecodingTests {
         \(codexOK)
         ]
         """)
-        #expect(Bar.segments(tools)[0] == BarSegment(tool: .claude, glyph: .empty, text: "–"))
+        #expect(Bar.segments(tools)[0] == BarSegment(tool: .claude, glyph: .error, text: "–"))
     }
 
     @Test func unknownAndCreditWindowsBesideAFiveHourLimitKeepTheToolUsable() throws {
@@ -119,11 +119,11 @@ struct DecodingTests {
     }
 
     @Test(arguments: [#""windows": "bad""#, #""windows": {}"#])
-    func windowsThatAreNotAListMakeTheToolUnavailable(windows: String) throws {
+    func windowsThatAreNotAListAreAnError(windows: String) throws {
         let tools = try decode("""
         [{"harness": "claude", "name": "Claude Code", "status": "ok", "dataAsOf": "2026-10-10T02:59:00Z", \(windows)}]
         """)
-        #expect(tools[0].data == .notFound(message: "Claude Code sent a reading the app could not read."))
+        #expect(tools[0].data == .error(cause: "Claude Code sent a reading the app couldn't understand.", lastReading: nil))
     }
 
     @Test func collectorOutputWhereNoReportDecodesIsAFailureNotEmpty() async throws {
