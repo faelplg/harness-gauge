@@ -21,6 +21,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 if CommandLine.arguments.contains("--render-captures") {
     exit(MainActor.assumeIsolated { Captures.run(CommandLine.arguments) })
 }
+// Debug builds only: render the UI pre-review shots (#48) and exit.
+if CommandLine.arguments.contains("--render-shots") {
+    exit(MainActor.assumeIsolated { Shots.run(CommandLine.arguments) })
+}
 #endif
 
 MainActor.assumeIsolated {
