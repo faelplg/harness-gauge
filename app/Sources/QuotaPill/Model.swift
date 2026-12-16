@@ -46,9 +46,17 @@ extension QuotaWindow {
 /// Decodes an element, or nil when it is malformed, so one bad element does not reject its array.
 struct Lossy<Element: Decodable>: Decodable {
     let value: Element?
+    /// Why the element was left out, when it was.
+    let error: Error?
 
     init(from decoder: Decoder) throws {
-        value = try? Element(from: decoder)
+        do {
+            value = try Element(from: decoder)
+            error = nil
+        } catch {
+            value = nil
+            self.error = error
+        }
     }
 }
 

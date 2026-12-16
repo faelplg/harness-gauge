@@ -180,4 +180,32 @@ struct DecodingTests {
         """)
         #expect(Bar.segments(tools)[0] == BarSegment(tool: .claude, glyph: .reached, text: "100%"))
     }
+
+    @Test func aReportThatCannotBeDecodedIsLoggedAndItsToolStaysNotFound() throws {
+        var logged: [String] = []
+        let reports = try Collector.decode(Data("""
+        [
+          {"name": "Claude Code", "status": "ok", "windows": []},
+          {"harness": "claude", "name": "Claude Code", "status": ["sk-123"], "windows": []},
+          \(codexOK)
+        ]
+        """.utf8), log: { logged.append($0) })
+        #expect(reports.map(\.harness) == ["codex"])
+        // Which report, and why, never the values it carried.
+        #expect(logged == [
+            "Harness Gauge: dropped report 1 of 3 (no tool name): missing \"harness\"",
+            "Harness Gauge: dropped report 2 of 3 (claude): unreadable \"status\"",
+        ])
+        #expect(!logged.joined().contains("sk-123"))
+        let tools = Status.tools(reports: reports, now: now, failure: nil, lastAttempt: now)
+        #expect(tools[0].data == .notFound(message: "The last refresh returned no Claude Code reading."))
+    }
+
+    @Test func outputWhereNothingDecodesIsLoggedReportByReportBeforeItFails() throws {
+        var logged: [String] = []
+        #expect(throws: CollectorError.self) {
+            try Collector.decode(Data(#"[{"harness": "codex", "windows": []}]"#.utf8), log: { logged.append($0) })
+        }
+        #expect(logged == ["Harness Gauge: dropped report 1 of 1 (codex): missing \"name\""])
+    }
 }

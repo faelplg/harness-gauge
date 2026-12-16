@@ -70,13 +70,42 @@ enum Collector {
     /// so its tool shows as unavailable and the other tool stays usable (AC3).
     /// When there were reports and none decodes, the run failed: it is not
     /// "nothing found".
-    static func decode(_ data: Data) throws -> [HarnessReport] {
+    /// - Parameter log: Where each dropped report is noted: its position, its
+    ///   tool id when it has one, and which field was wrong, never a value.
+    static func decode(_ data: Data, log: (String) -> Void = { NSLog("%@", $0) }) throws -> [HarnessReport] {
         let decoded = try decoder.decode([Lossy<HarnessReport>].self, from: data)
+        let tools = (try? decoder.decode([Lossy<ToolName>].self, from: data)) ?? []
+        for (index, element) in decoded.enumerated() {
+            guard let error = element.error else { continue }
+            let tool = tools.indices.contains(index) ? tools[index].value?.harness : nil
+            log("Harness Gauge: dropped report \(index + 1) of \(decoded.count) (\(tool ?? "no tool name")): \(reason(error))")
+        }
         let reports = decoded.compactMap(\.value)
         if reports.isEmpty && !decoded.isEmpty {
             throw CollectorError.failed("The app could not read the collector output.")
         }
         return reports
+    }
+
+    /// Just a report's tool id, to say which report was dropped.
+    private struct ToolName: Decodable {
+        let harness: String
+    }
+
+    /// Which field made a report unreadable. Only names from the coding path:
+    /// the decoder's own description can quote the value.
+    private static func reason(_ error: Error) -> String {
+        func field(_ path: [CodingKey], _ key: CodingKey? = nil) -> String {
+            // The first element is the report's place in the list, already said.
+            let names = (path.dropFirst() + (key.map { [$0] } ?? [])).map { $0.intValue.map(String.init) ?? $0.stringValue }
+            return names.isEmpty ? "the report" : "\"\(names.joined(separator: "."))\""
+        }
+        switch error as? DecodingError {
+        case .keyNotFound(let key, let context): return "missing \(field(context.codingPath, key))"
+        case .valueNotFound(_, let context): return "missing \(field(context.codingPath))"
+        case .typeMismatch(_, let context), .dataCorrupted(let context): return "unreadable \(field(context.codingPath))"
+        default: return "unreadable report"
+        }
     }
 
     static func arguments(cli: String, force: Bool) -> [String] {
