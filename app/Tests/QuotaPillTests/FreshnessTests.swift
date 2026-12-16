@@ -336,6 +336,52 @@ struct FreshnessTests {
         #expect(Bar.segments(tools)[1] == BarSegment(tool: .codex, glyph: .empty, text: "–"))
     }
 
+    // MARK: Round 6: hints under a tool header vs the fully empty panel
+
+    private static let claudeHints = [
+        "No Claude Code usage recorded yet. Install the quota-pill plugin in Claude Code and send a message.",
+        "Claude Code reports no plan limits. They exist only on Pro and Max plans.",
+    ]
+    private static let codexHint = "No Codex session in the last 8 days. Use Codex once to record one."
+
+    @Test func aHintUnderAToolHeaderDropsTheToolName() throws {
+        let codex = { (message: String) in
+            Fixture.tools([try! Fixture.report(), try! Fixture.report("codex", status: "unavailable", windows: [], minutesAgo: nil, message: message)])[1]
+        }
+        let claude = { (message: String) in
+            Fixture.tools([try! Fixture.report(status: "unavailable", windows: [], minutesAgo: nil, message: message), try! Fixture.report("codex")])[0]
+        }
+        #expect(PanelText.sectionHint(codex(Self.codexHint)) == "No session in the last 8 days. Use Codex once to record one.")
+        #expect(Self.claudeHints.map { PanelText.sectionHint(claude($0)) } == [
+            "No usage recorded yet. Install the quota-pill plugin in Claude Code and send a message.",
+            "Reports no plan limits. They exist only on Pro and Max plans.",
+        ])
+        // The app's own hints: a tool missing from the run, a reading without a 5-hour or weekly limit.
+        let missing = Fixture.tools([try Fixture.report()])[1]
+        #expect(PanelText.sectionHint(missing) == "The last refresh returned no reading.")
+        let noLimits = Fixture.tools([try Fixture.report(), try Fixture.report("codex", windows: [Fixture.window("spend_limit", minutes: nil, pct: 30)])])[1]
+        #expect(PanelText.sectionHint(noLimits) == "Reports no 5-hour or weekly limit.")
+        // Without a hint, the fallback names the tool only where the user acts in it.
+        let quiet = Fixture.tools([try Fixture.report(), try Fixture.report("codex", status: "unavailable", windows: [], minutesAgo: nil)])[1]
+        #expect(PanelText.sectionHint(quiet) == "Use Codex once and it shows up here.")
+        #expect(PanelText.sectionHint(Fixture.tools([try Fixture.report(), try Fixture.report("codex")])[1]) == nil)
+    }
+
+    @Test func theFullyEmptyPanelKeepsTheToolNameInEachHint() throws {
+        for claudeHint in Self.claudeHints {
+            let tools = Fixture.tools([
+                try Fixture.report(status: "unavailable", windows: [], minutesAgo: nil, message: claudeHint),
+                try Fixture.report("codex", status: "unavailable", windows: [], minutesAgo: nil, message: Self.codexHint),
+            ])
+            // No tool headers here, so each hint names its tool, once.
+            #expect(tools.map(PanelText.notFoundLine) == [claudeHint, Self.codexHint])
+        }
+        let none = Fixture.tools([])
+        #expect(none.map(PanelText.notFoundLine) == [
+            "The last refresh returned no Claude Code reading.", "The last refresh returned no Codex reading.",
+        ])
+    }
+
     @Test func theFirstLoadSaysRefreshingWithTheLoadingStateBelow() {
         let tools = Status.tools(reports: [], now: now, lastAttempt: nil)
         #expect(tools.map(\.data) == [.loading, .loading])

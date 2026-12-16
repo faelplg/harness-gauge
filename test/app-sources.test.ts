@@ -90,7 +90,7 @@ describe("type sizes (AC-G19)", () => {
     ["PanelView.swift", "Text(PanelText.weeklyOnlyLine(", "secondary"],
     ["PanelView.swift", "Text(PanelText.emptyBody)", "secondary"],
     ["PanelView.swift", 'Text("Reading usage…")', "secondary"],
-    ["PanelView.swift", 'Text(hint ?? "Use', "secondary"],
+    ["PanelView.swift", "Text(note)", "secondary"],
     ["PanelView.swift", "Text(hint)", "secondary"],
   ])("%s %s uses Typography.%s", async (file, call, role) => {
     const text = await Bun.file(join(sources, file)).text();
@@ -231,6 +231,16 @@ describe("freshness wiring (#34 slice 1, design §4.7)", () => {
     for (const { name, text } of await swiftSources()) {
       expect({ name, banner: text.includes("No new reading for") || text.includes("oldNotice") }).toEqual({ name, banner: false });
     }
+  });
+
+  test("a hint under a tool header drops the tool name; the fully empty panel keeps it", async () => {
+    const panel = await Bun.file(join(sources, "PanelView.swift")).text();
+    const section = structBody(panel, "ToolSection");
+    expect(section).toMatch(/case \.notFound:\s*(?:\/\/[^\n]*\s*)*if let note = PanelText\.sectionHint\(status\)/);
+    expect(section).not.toContain("notFoundLine");
+    const empty = panel.slice(panel.indexOf("private var emptyState: some View"), panel.indexOf("private var legend"));
+    expect(empty).toContain("if let hint = PanelText.notFoundLine(status)");
+    expect(empty).not.toContain("sectionHint");
   });
 
   test("VoiceOver hears the header and the data-age line with the durations spelled out", async () => {

@@ -297,18 +297,20 @@ private struct ToolSection<FocusValue: Hashable>: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.leading, 20)
             }
-        case .notFound(let hint):
+        case .notFound:
             // "No usage found yet" is only for the shared empty state, when no
-            // tool was found at all; here the tool's own hint.
-            HStack(alignment: .top, spacing: 6) {
-                GlyphView(kind: .empty, color: theme.tint(.empty).color)
-                Text(hint ?? "Use \(status.tool.name) once and it shows up here.")
-                    .font(Typography.secondary)
-                    .foregroundStyle(theme.muted.color)
-                    .captureRegion("\(status.tool.name) note", theme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
+            // tool was found at all; here the tool's own hint, without its name.
+            if let note = PanelText.sectionHint(status) {
+                HStack(alignment: .top, spacing: 6) {
+                    GlyphView(kind: .empty, color: theme.tint(.empty).color)
+                    Text(note)
+                        .font(Typography.secondary)
+                        .foregroundStyle(theme.muted.color)
+                        .captureRegion("\(status.tool.name) note", theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
             }
-            .accessibilityElement(children: .combine)
         case .current, .old:
             if status.weeklyOnly {
                 Text(PanelText.weeklyOnlyLine(status.tool))

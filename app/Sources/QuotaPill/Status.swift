@@ -422,11 +422,31 @@ enum PanelText {
         }
     }
 
-    /// One tool's hint in the shared empty state, named once: the collector's
-    /// messages often start with the tool name already.
+    /// One tool's hint in the shared empty state, which has no tool headers:
+    /// the hint names its tool once. The collector's messages often name it
+    /// already.
     static func notFoundLine(_ status: ToolStatus) -> String? {
         guard case .notFound(let message?) = status.data else { return nil }
-        return message.hasPrefix(status.tool.name) ? message : "\(status.tool.name): \(message)"
+        return message.contains(status.tool.name) ? message : "\(status.tool.name): \(message)"
+    }
+
+    /// A tool's hint under its own header, when the other tool has data. The
+    /// header already names the tool, so the first sentence drops it ("No
+    /// Codex session…" reads "No session…"). Later sentences keep it, since
+    /// they say where the user acts ("Use Codex once…") (design §4.7).
+    static func sectionHint(_ status: ToolStatus) -> String? {
+        guard case .notFound(let message) = status.data else { return nil }
+        let name = status.tool.name
+        guard let message else { return "Use \(name) once and it shows up here." }
+        let end = message.range(of: ". ")?.lowerBound ?? message.endIndex
+        var first = String(message[..<end])
+        if first.hasPrefix(name + " ") {
+            first.removeFirst(name.count + 1)
+            first = first.prefix(1).uppercased() + first.dropFirst()
+        } else if let range = first.range(of: " \(name) ") {
+            first.replaceSubrange(range, with: " ")
+        }
+        return first + message[end...]
     }
 
     static let emptyTitle = "No usage found yet"

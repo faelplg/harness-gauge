@@ -80,6 +80,7 @@ const scenarios = [
   { name: "over-100-input", reports: [paced("claude", [fiveHour("five_hour", 120, [[-30, 90], [-15, 101], [-1, 112.5]]), weekly("seven_day", 3000, [[-1200, 120], [-1, 140]])]), codexOK] },
   { name: "stale", reports: [claudeOK, plain("codex", [window(fiveHour("primary", 0, []), 62), window(weekly("secondary", 3000, []), 44)], { status: "stale", dataAsOf: minutesAgo(3 * 24 * 60), staleAge: "3d" })] },
   { name: "error", reports: [claudeOK, plain("codex", [], { status: "error", message: "EACCES: permission denied" })], lastReadings: { claude: minutesAgo(1), codex: minutesAgo(2 * 60) } },
+  { name: "codex-not-found", reports: [claudeOK, plain("codex", [], { status: "unavailable", message: "No Codex session in the last 8 days. Use Codex once to record one." })], lastReadings: { claude: minutesAgo(1) } },
   { name: "timeout", reports: [claudeOK, plain("codex", [], { status: "error", message: "Query timed out.", timedOut: true })], lastReadings: { claude: minutesAgo(1), codex: minutesAgo(2 * 60) } },
   // Slice 1 of #34 (AC22, AC23, AC25), for the design review:
   // (i) Claude Code old data, with its age.
