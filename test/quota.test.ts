@@ -131,6 +131,7 @@ describe("claude", () => {
   test.each([
     ["missing", {}],
     ["empty", { kind: "" }],
+    ["only whitespace", { kind: "   " }],
     ["not a string", { kind: 5 }],
   ])("reports unavailable when a limit's kind is %s, instead of dropping that limit", async (_, kind) => {
     const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));

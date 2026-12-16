@@ -30,7 +30,7 @@ export function parseClaude(snapshot: RateLimitSnapshot, now: Date) {
   }
   // Without its kind a limit cannot be told apart; dropping it could show the
   // other one as the only limit, so the whole reading is unavailable (AC3).
-  if (snapshot.rateLimits.some((limit) => typeof limit.kind !== "string" || limit.kind === "")) {
+  if (snapshot.rateLimits.some((limit) => typeof limit.kind !== "string" || limit.kind.trim() === "")) {
     throw new UnavailableError("Claude Code recorded a limit without a kind. Use Claude Code to refresh it.");
   }
   const windows: QuotaWindow[] = [...snapshot.rateLimits]
