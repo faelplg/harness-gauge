@@ -208,7 +208,8 @@ describe("freshness wiring (#34 slice 1, design §4.7)", () => {
     const panel = await Bun.file(join(sources, "PanelView.swift")).text();
     const live = structBody(panel, "PanelView");
     expect(live).toMatch(/Status\.tools\([\s\S]*?lastReadings: store\.lastReadings[\s\S]*?\)/);
-    expect(live).toContain("lastAttempt: store.lastAttempt,");
+    // PanelContent's own argument, after Status.tools(...), which passes lastAttempt too.
+    expect(live).toMatch(/PanelContent\(\s*tools: Status\.tools\([^)]*\),\s*lastAttempt: store\.lastAttempt,/);
     const item = await Bun.file(join(sources, "StatusItem.swift")).text();
     const render = item.slice(item.indexOf("func render()"), item.indexOf("func show("));
     expect(render).toMatch(/Status\.tools\([\s\S]*?lastReadings: store\.lastReadings[\s\S]*?\)/);
