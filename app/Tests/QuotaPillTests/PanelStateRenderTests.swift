@@ -116,6 +116,39 @@ struct PanelStateRenderTests {
         #expect(Bar.accessibilityValue(tools, now: now) == "Claude Code, no reading yet. Codex, no reading yet")
     }
 
+    @Test(arguments: [
+        ("error", ToolData.error(cause: "Something went wrong while reading. Try Refresh.", lastReading: Fixture.now.addingTimeInterval(-60))),
+        ("invalid", ToolData.error(cause: "The last reading couldn't be understood.", lastReading: Fixture.now.addingTimeInterval(-60))),
+        ("unavailable", ToolData.notFound(message: "No Codex session in the last 8 days. Use Codex once to record one.")),
+    ])
+    func aWholeFailedCheckKeepsAToolsLatestStateNotAnOlderGoodReading(status: String, expected: ToolData) async throws {
+        // A good reading, then a run where Codex alone failed, then the whole check fails.
+        let good = [try Fixture.report(minutesAgo: 1), try Fixture.report("codex", minutesAgo: 1)]
+        let codexFailed = try Fixture.report(
+            "codex", status: status, windows: [], minutesAgo: nil,
+            message: status == "invalid" ? "The last reading couldn't be understood."
+                : status == "unavailable" ? "No Codex session in the last 8 days. Use Codex once to record one." : "Boom"
+        )
+        var run = 0
+        let store = QuotaStore(collect: { _ in
+            run += 1
+            switch run {
+            case 1: return good
+            case 2: return [good[0], codexFailed]
+            default: throw CollectorError.failed("The collector exited with code 1.")
+            }
+        }, log: { _ in })
+        for _ in 0..<3 { await store.refresh()?.value }
+        #expect(store.failure != nil)
+        let tools = tools(store)
+        // Codex's numbers were already rejected: the failed check does not bring them back.
+        #expect(tools[1].data == expected)
+        #expect(PanelText.rows(tools[1], now: now).isEmpty)
+        #expect(!(Bar.segments(tools)[1].text ?? "").contains("%"))
+        // Claude Code's latest report was good: it keeps its numbers.
+        #expect(Bar.segments(tools)[0] == BarSegment(tool: .claude, glyph: .lasts, text: "45%"))
+    }
+
     @Test func aSingleToolFailureStillShowsItsLineAndCause() throws {
         let failed = try Fixture.report("codex", status: "error", windows: [], minutesAgo: nil, message: "EACCES: permission denied")
         let tools = Status.tools(

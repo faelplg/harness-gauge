@@ -225,8 +225,12 @@ struct FreshnessTests {
             reports: store.reports, now: now, failure: store.failure,
             lastAttempt: store.lastAttempt, lastReadings: store.lastReadings
         )
-        #expect(tools.map(\.data) == [.noReadingYet, .noReadingYet])
-        #expect(Bar.accessibilityValue(tools, now: now) == "Claude Code, no reading yet. Codex, no reading yet")
+        // Each tool keeps its latest state, "no 5-hour or weekly limit", never a number or an age.
+        #expect(tools.map(\.data) == [
+            .notFound(message: "Claude Code reports no 5-hour or weekly limit."),
+            .notFound(message: "Codex reports no 5-hour or weekly limit."),
+        ])
+        #expect(tools.map { PanelText.dataAge($0, now: now) } == [nil, nil])
     }
 
     @Test func everyFailedRefreshMovesTheCheckTime() async throws {

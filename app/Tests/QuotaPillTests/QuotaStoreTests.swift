@@ -4,7 +4,7 @@ import Testing
 
 @MainActor
 struct QuotaStoreTests {
-    @Test func failedFullRefreshClearsTheHeadlineReadings() async throws {
+    @Test func failedFullRefreshNeverShowsAReadingWithoutALimitAsAPercent() async throws {
         let report = try reading()
         var shouldFail = false
         let store = QuotaStore { _ in
@@ -17,8 +17,9 @@ struct QuotaStoreTests {
 
         shouldFail = true
         await store.refresh()?.value
-        // This reading has no 5-hour or weekly limit, so it is not a good reading to keep.
-        #expect(store.reports.isEmpty)
+        // The failed check keeps the latest state: this reading has no 5-hour or
+        // weekly limit, so it shows no number, before the failure or after it.
+        #expect(store.reports == [report])
         #expect(store.failure == "Collector failed")
         let segments = Bar.segments(Status.tools(reports: store.reports, now: .now, failure: store.failure))
         #expect(segments.map(\.glyph) == [.empty, .empty])
