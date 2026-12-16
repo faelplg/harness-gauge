@@ -1,7 +1,8 @@
 import Foundation
 
 enum ReportStatus: String, Decodable {
-    case ok, stale, unavailable, error
+    /// unavailable: nothing to read yet. invalid: a reading that cannot be used.
+    case ok, stale, unavailable, invalid, error
 
     init(from decoder: Decoder) throws {
         self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unavailable
@@ -26,8 +27,10 @@ extension QuotaWindow {
         case id, label, usedPct, creditBalance, resetsAt, detail, windowMinutes, pace
     }
 
-    /// A malformed length (such as 300.5) is dropped, not fatal: the window
-    /// then has no known limit, and the rest of the report still decodes.
+    /// A length that is present must be a positive whole number of minutes:
+    /// a malformed one (such as 300.5) fails the window, so the report is
+    /// invalid. Erased to "unknown", it could leave the other limit shown as
+    /// current and alone (AC3). Absent or null is a window of unknown length.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -36,18 +39,29 @@ extension QuotaWindow {
         creditBalance = try? c.decodeIfPresent(Bool.self, forKey: .creditBalance)
         resetsAt = try? c.decodeIfPresent(Date.self, forKey: .resetsAt)
         detail = try? c.decodeIfPresent(String.self, forKey: .detail)
-        windowMinutes = try? c.decodeIfPresent(Int.self, forKey: .windowMinutes)
+        windowMinutes = try c.decodeIfPresent(Int.self, forKey: .windowMinutes)
+        if let windowMinutes, windowMinutes <= 0 {
+            throw DecodingError.dataCorruptedError(forKey: .windowMinutes, in: c, debugDescription: "Not a positive length.")
+        }
         // A malformed forecast is dropped: the row then follows the plain-% rule.
         pace = try? c.decodeIfPresent(Pace.self, forKey: .pace)
     }
 }
 
 /// Decodes an element, or nil when it is malformed, so one bad element does not reject its array.
-private struct Lossy<Element: Decodable>: Decodable {
+struct Lossy<Element: Decodable>: Decodable {
     let value: Element?
+    /// Why the element was left out, when it was.
+    let error: Error?
 
     init(from decoder: Decoder) throws {
-        value = try? Element(from: decoder)
+        do {
+            value = try Element(from: decoder)
+            error = nil
+        } catch {
+            value = nil
+            self.error = error
+        }
     }
 }
 
@@ -60,6 +74,8 @@ struct HarnessReport: Decodable, Identifiable, Equatable {
     let message: String?
     let dataAsOf: Date?
     let staleAge: String?
+    /// Set by the collector on an error report when the source did not answer in time.
+    let timedOut: Bool
 
     var id: String { harness }
 
@@ -72,26 +88,57 @@ struct HarnessReport: Decodable, Identifiable, Equatable {
 
 extension HarnessReport {
     private enum CodingKeys: String, CodingKey {
-        case harness, name, status, plan, windows, message, dataAsOf, staleAge
+        case harness, name, status, plan, windows, message, dataAsOf, staleAge, timedOut
     }
 
-    /// A malformed window is skipped instead of failing the report, and with it
-    /// the whole collector run.
+    /// A malformed window makes the report invalid instead of failing the
+    /// whole collector run. It is not skipped: without it the tool could show
+    /// the wrong limit, or a weekly-only account, as current (AC3). So does a
+    /// "windows" that is not a list, and a 5-hour or weekly window without a
+    /// usable % (`isUsable`). Other windows without a % (an unlimited spend)
+    /// stay valid.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         harness = try c.decode(String.self, forKey: .harness)
         name = try c.decode(String.self, forKey: .name)
-        status = try c.decode(ReportStatus.self, forKey: .status)
+        // Nil when "windows" is there but is not a list; absent or null is no windows.
+        let decoded: [QuotaWindow?]?
+        do {
+            decoded = (try c.decodeIfPresent([Lossy<QuotaWindow>].self, forKey: .windows) ?? []).map(\.value)
+        } catch {
+            decoded = nil
+        }
+        let valid = decoded.flatMap { windows in
+            windows.allSatisfy { $0.map(Self.isUsable) ?? false } ? windows.compactMap { $0 } : nil
+        }
+        let malformed = valid == nil
+        status = malformed ? .invalid : try c.decode(ReportStatus.self, forKey: .status)
         plan = try? c.decodeIfPresent(String.self, forKey: .plan)
-        windows = (try c.decodeIfPresent([Lossy<QuotaWindow>].self, forKey: .windows) ?? []).compactMap(\.value)
-        message = try? c.decodeIfPresent(String.self, forKey: .message)
+        windows = valid ?? []
+        message = malformed
+            ? Self.invalidReading
+            : try? c.decodeIfPresent(String.self, forKey: .message)
         dataAsOf = try? c.decodeIfPresent(Date.self, forKey: .dataAsOf)
         staleAge = try? c.decodeIfPresent(String.self, forKey: .staleAge)
+        timedOut = (try? c.decodeIfPresent(Bool.self, forKey: .timedOut)) == true
+    }
+
+    /// The cause shown for an invalid reading, under the tool's name (design §4.7).
+    static let invalidReading = "The last reading couldn't be understood."
+
+    /// A 5-hour or weekly window needs a real %: present, finite and not
+    /// negative. Shown clamped, a negative or missing % would read as a current
+    /// 0% (AC3). Over 100 stays valid (an exceeded limit, shown as 100%).
+    /// Credit balances and windows of unknown length keep their own rules.
+    static func isUsable(_ window: QuotaWindow) -> Bool {
+        guard window.creditBalance != true, LimitKind(minutes: window.windowMinutes) != nil else { return true }
+        guard let pct = window.usedPct else { return false }
+        return pct.isFinite && pct >= 0
     }
 }
 
 /// Every time and percentage the app shows. Each duration is written with its
-/// meaning ("resets in …", "… ago", "for …"), never bare (AC-G8).
+/// meaning ("resets in …", "… ago"), never bare (AC-G8).
 enum Format {
     /// Whole percent, capped at 100 and rounded down, so the number never shows
     /// a state it has not reached and never reads above 100%.
@@ -135,18 +182,19 @@ enum Format {
         "resets in \(spokenDuration(minutes: minutes(from: now, to: date)))"
     }
 
-    /// A length of past time: "31 min", "2 h", "1 day", "3 days".
-    static func span(minutes: Int) -> String {
-        if minutes < 60 { return "\(minutes) min" }
-        let hours = minutes / 60
-        if hours < 24 { return "\(hours) h" }
-        let days = hours / 24
-        return days == 1 ? "1 day" : "\(days) days"
-    }
-
-    /// "just now", "31 min ago", "2 h ago", "3 days ago".
-    static func ago(_ date: Date, now: Date) -> String {
+    /// How long ago, as the panel writes it (design §4.7): "just now" under
+    /// 1 min, "4 min ago" under 1 h, "2h ago" under 24 h (whole hours), then
+    /// "3d ago". VoiceOver gets the same with the words spelled out:
+    /// "4 minutes ago", "2 hours ago", "3 days ago".
+    static func ago(_ date: Date, now: Date, spoken: Bool = false) -> String {
         let minutes = minutes(from: date, to: now)
-        return minutes < 1 ? "just now" : "\(span(minutes: minutes)) ago"
+        if minutes < 1 { return "just now" }
+        func unit(_ count: Int, _ short: String, _ word: String) -> String {
+            spoken ? "\(count) \(word)\(count == 1 ? "" : "s") ago" : "\(count)\(short) ago"
+        }
+        if minutes < 60 { return unit(minutes, " min", "minute") }
+        let hours = minutes / 60
+        if hours < 24 { return unit(hours, "h", "hour") }
+        return unit(hours / 24, "d", "day")
     }
 }

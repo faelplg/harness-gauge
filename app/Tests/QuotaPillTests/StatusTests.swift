@@ -40,7 +40,7 @@ enum Fixture {
 
     static func report(
         _ harness: String = "claude", status: String = "ok", windows: [[String: Any]] = [fiveHour(45), weekly(52)],
-        minutesAgo: Double? = 1, message: String? = nil
+        minutesAgo: Double? = 1, message: String? = nil, timedOut: Bool = false
     ) throws -> HarnessReport {
         var fields: [String: Any] = [
             "harness": harness, "name": harness == "codex" ? "Codex" : "Claude Code",
@@ -48,6 +48,7 @@ enum Fixture {
         ]
         if let minutesAgo { fields["dataAsOf"] = now.addingTimeInterval(-minutesAgo * 60).timeIntervalSinceReferenceDate }
         if let message { fields["message"] = message }
+        if timedOut { fields["timedOut"] = true }
         return try JSONDecoder().decode(HarnessReport.self, from: JSONSerialization.data(withJSONObject: fields))
     }
 
@@ -168,7 +169,8 @@ struct StatusTests {
             #expect(Bar.segments(tools).allSatisfy { !$0.glyph.isQuotaState && !($0.text ?? "").contains("%") })
         }
         #expect(Bar.segments(Fixture.tools([], initial: true)).map(\.glyph) == [.loading, .loading])
-        #expect(Bar.segments(Fixture.tools([], failure: "x")).map(\.glyph) == [.error, .error])
+        // A failed whole check before any good reading: "No reading yet", not a tool error (§4.7).
+        #expect(Bar.segments(Fixture.tools([], failure: "x")).map(\.glyph) == [.empty, .empty])
     }
 
     @Test func loadingLastsOnlyUntilTheFirstRefreshFinishes() throws {
@@ -187,9 +189,10 @@ struct StatusTests {
         let rows = PanelText.rows(status, now: now)
         #expect(rows.map(\.pctText) == ["62%", "44%"])
         #expect(rows.allSatisfy { $0.isOld && $0.glyph == .old })
-        #expect(rows.map(\.reason) == ["last reading 3 days ago · not current", "last reading 3 days ago · not current"])
-        #expect(PanelText.oldNotice(lastReading: stale.dataAsOf, now: now)
-            == "No new reading for 3 days. Numbers below are old, not current.")
+        // The age is shown once, on the tool's data-age line; the rows have no reason line.
+        #expect(rows.map(\.reason) == ["", ""])
+        #expect(PanelText.dataAge(status, now: now) == "Last reading 3d ago · numbers are old")
+        #expect(rows.map(\.accessibilityValue) == ["old data, 62% used", "old data, 44% used"])
         for theme in Theme.all {
             #expect(theme.tint(.old) == theme.neutral)
             #expect(![GlyphKind.lasts, .runsOut, .reached].map(theme.tint).contains(theme.tint(.old)))
@@ -232,10 +235,10 @@ struct StatusTests {
         #expect(Format.resetsIn(now.addingTimeInterval(130 * 60), now: now) == "resets in 2h 10m")
         let ages: [TimeInterval] = [0, 59, 60, 31 * 60, 3600, 86_400, 3 * 86_400, -60]
         #expect(ages.map { Format.ago(now.addingTimeInterval(-$0), now: now) }
-            == ["just now", "just now", "1 min ago", "31 min ago", "1 h ago", "1 day ago", "3 days ago", "just now"])
-        #expect(PanelText.updated(lastUpdated: now.addingTimeInterval(-31 * 60), isLoading: false, now: now) == "Updated 31 min ago")
-        #expect(PanelText.updated(lastUpdated: nil, isLoading: true, now: now) == "Reading usage…")
-        #expect(PanelText.updated(lastUpdated: now, isLoading: true, now: now) == "Refreshing…")
+            == ["just now", "just now", "1 min ago", "31 min ago", "1h ago", "1d ago", "3d ago", "just now"])
+        #expect(PanelText.checked(lastAttempt: now.addingTimeInterval(-31 * 60), isRefreshing: false, now: now) == "Checked 31 min ago")
+        #expect(PanelText.checked(lastAttempt: nil, isRefreshing: true, now: now) == "Refreshing…")
+        #expect(PanelText.checked(lastAttempt: now, isRefreshing: true, now: now) == "Refreshing…")
     }
 
     @Test func withoutAForecastTheReasonGivesThePlainPercent() throws {
@@ -258,9 +261,10 @@ struct StatusTests {
         #expect(Bar.accessibilityValue(tools, now: now).hasPrefix("Claude Code, 5-hour limit, 45% used, lasts until reset, reset time unknown"))
     }
 
-    @Test func theErrorStateNamesTheCauseAndNoDoctorHint() throws {
-        let tools = Fixture.tools([try Fixture.report("codex", status: "error", windows: [], minutesAgo: nil, message: "Couldn't read the Codex session log.")])
-        #expect(tools[1].data == .error(cause: "Couldn't read the Codex session log.", lastAttempt: now))
+    @Test func aSourceErrorShowsAPlainCauseNotItsOwnTextAndNoDoctorHint() throws {
+        // The source's own error text (an exception) is not plain words: the generic cause shows instead.
+        let tools = Fixture.tools([try Fixture.report("codex", status: "error", windows: [], minutesAgo: nil, message: "EACCES: permission denied")])
+        #expect(tools[1].data == .error(cause: "Something went wrong while reading. Try Refresh.", lastReading: nil))
         #expect(!Bar.accessibilityValue(tools, now: now).contains("doctor"))
     }
 }

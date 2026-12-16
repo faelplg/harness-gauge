@@ -147,12 +147,18 @@ struct Limit: Equatable, Identifiable, Sendable {
 enum ToolData: Equatable, Sendable {
     /// Before the first reading.
     case loading
-    /// A reading no older than `Status.staleAfter`.
-    case current([Limit])
+    /// A reading no older than `Status.staleAfter`, taken at `lastReading`.
+    case current([Limit], lastReading: Date)
     /// The last reading is older than `Status.staleAfter`; its numbers are not current.
     case old([Limit], lastReading: Date?)
-    /// The read failed. Old numbers are not kept.
-    case error(cause: String, lastAttempt: Date?)
+    /// The read failed for this tool, or gave a reading that cannot be used.
+    /// Old numbers are not kept, only when the last good reading was. The
+    /// cause is a plain sentence for the panel.
+    case error(cause: String?, lastReading: Date?)
+    /// The whole check failed before this tool ever had a good reading. The
+    /// header alone says the check failed (design §4.7); the tool says "No
+    /// reading yet". A tool with a good reading shows it, fresh or old.
+    case noReadingYet
     /// No usage for this tool on this Mac, with the collector's hint.
     case notFound(message: String?)
 }
@@ -166,7 +172,7 @@ struct ToolStatus: Equatable, Identifiable, Sendable {
     /// The limits of a current or old reading, 5-hour first.
     var limits: [Limit] {
         switch data {
-        case .current(let limits), .old(let limits, _): limits
+        case .current(let limits, _), .old(let limits, _): limits
         default: []
         }
     }
@@ -210,28 +216,34 @@ enum Status {
     ///   - lastAttempt: When the last full refresh finished. Until one has, a
     ///     tool without a report is loading; after it, a missing report means
     ///     the refresh found nothing for that tool, never "loading" forever.
+    ///   - lastReadings: When each tool (by harness id) last had a good
+    ///     reading, kept across failures so an error can say how old it is.
     static func tools(
-        reports: [HarnessReport], now: Date, failure: String? = nil, lastAttempt: Date? = nil
+        reports: [HarnessReport], now: Date, failure: String? = nil, lastAttempt: Date? = nil,
+        lastReadings: [String: Date] = [:]
     ) -> [ToolStatus] {
         Tool.allCases.map { tool in
             ToolStatus(tool: tool, data: data(
                 for: tool, report: reports.first { $0.harness == tool.rawValue },
-                now: now, failure: failure, lastAttempt: lastAttempt
+                now: now, failure: failure, lastAttempt: lastAttempt, lastReading: lastReadings[tool.rawValue]
             ))
         }
     }
 
     private static func data(
-        for tool: Tool, report: HarnessReport?, now: Date, failure: String?, lastAttempt: Date?
+        for tool: Tool, report: HarnessReport?, now: Date, failure: String?, lastAttempt: Date?, lastReading: Date?
     ) -> ToolData {
         guard let report else {
-            if let failure { return .error(cause: failure, lastAttempt: lastAttempt) }
+            if failure != nil { return .noReadingYet }
             if lastAttempt == nil { return .loading }
             return .notFound(message: "The last refresh returned no \(tool.name) reading.")
         }
         switch report.status {
         case .error:
-            return .error(cause: report.message ?? "The collector failed.", lastAttempt: lastAttempt)
+            // The source's own text is not plain words: it goes to the log (QuotaStore).
+            return .error(cause: report.timedOut ? PanelText.timedOutCause : PanelText.sourceErrorCause, lastReading: lastReading)
+        case .invalid:
+            return .error(cause: report.message ?? HarnessReport.invalidReading, lastReading: lastReading)
         case .unavailable:
             return .notFound(message: report.message)
         case .ok, .stale:
@@ -239,7 +251,10 @@ enum Status {
             guard !limits.isEmpty else {
                 return .notFound(message: "\(tool.name) reports no 5-hour or weekly limit.")
             }
-            return isOld(report, now: now) ? .old(limits, lastReading: report.dataAsOf) : .current(limits)
+            guard !isOld(report, now: now), let asOf = report.dataAsOf else {
+                return .old(limits, lastReading: report.dataAsOf)
+            }
+            return .current(limits, lastReading: asOf)
         }
     }
 }
@@ -273,7 +288,7 @@ enum Bar {
                 }
             case .old: BarSegment(tool: status.tool, glyph: .old, text: "–")
             case .error: BarSegment(tool: status.tool, glyph: .error, text: "–")
-            case .notFound: BarSegment(tool: status.tool, glyph: .empty, text: "–")
+            case .notFound, .noReadingYet: BarSegment(tool: status.tool, glyph: .empty, text: "–")
             }
         }
     }
@@ -295,9 +310,12 @@ enum Bar {
                 return "\(name), \(limit.kind.phrase), \(Format.pct(limit.pct)) used, \(limit.state.phrase), \(forecast)"
                     + (limit.resetsAt.map { Format.spokenResetsIn($0, now: now) } ?? Format.resetUnknown)
             case .old(_, let lastReading):
-                return "\(name), old data" + (lastReading.map { ", last reading \(Format.ago($0, now: now))" } ?? "")
-            case .error:
-                return "\(name), couldn't read usage"
+                return "\(name), old data" + (lastReading.map { ", last reading \(Format.ago($0, now: now, spoken: true))" } ?? "")
+            case .error(_, let lastReading):
+                return "\(name), couldn't read usage, "
+                    + (lastReading.map { "last reading \(Format.ago($0, now: now, spoken: true))" } ?? "no valid reading yet")
+            case .noReadingYet:
+                return "\(name), no reading yet"
             case .notFound:
                 return "\(name), no usage found"
             }
@@ -337,7 +355,7 @@ enum PanelText {
     static func rows(_ status: ToolStatus, now: Date) -> [LimitRowModel] {
         let name = status.tool.name
         switch status.data {
-        case .current(let limits):
+        case .current(let limits, _):
             return limits.map { limit in
                 let reason = Forecast.reason(limit, now: now)
                 return LimitRowModel(
@@ -347,14 +365,14 @@ enum PanelText {
                     accessibilityValue: "\(limit.state.phrase), \(Format.pct(limit.pct)) used, \(reason.spoken)"
                 )
             }
-        case .old(let limits, let lastReading):
-            let age = lastReading.map { "last reading \(Format.ago($0, now: now))" } ?? "age unknown"
+        case .old(let limits, _):
+            // The age is on the tool's data-age line, once; the rows do not repeat it.
             return limits.map { limit in
                 LimitRowModel(
                     kind: limit.kind, glyph: .old, pctText: Format.pct(limit.pct),
-                    reason: "\(age) · not current", fraction: limit.pct / 100, isOld: true,
+                    reason: "", fraction: limit.pct / 100, isOld: true,
                     accessibilityLabel: "\(name), \(limit.kind.phrase)",
-                    accessibilityValue: "old data, \(Format.pct(limit.pct)) used, \(age)"
+                    accessibilityValue: "old data, \(Format.pct(limit.pct)) used"
                 )
             }
         default:
@@ -362,17 +380,80 @@ enum PanelText {
         }
     }
 
-    /// "No new reading for 3 days. Numbers below are old, not current."
-    static func oldNotice(lastReading: Date?, now: Date) -> String {
-        let lead = lastReading.map { "No new reading for \(Format.span(minutes: Format.minutes(from: $0, to: now)))." }
-            ?? "No recent reading."
-        return "\(lead) Numbers below are old, not current."
+    /// The header line (design §4.7): when the app last tried to read usage,
+    /// whether it worked or not. It never says how old the numbers are.
+    /// "Refreshing…" while reading (the first load too), then "Checked 4 min
+    /// ago", or "Couldn't check usage. Try Refresh." when the check failed.
+    static func checked(
+        lastAttempt: Date?, isRefreshing: Bool, checkFailed: Bool = false, now: Date, spoken: Bool = false
+    ) -> String? {
+        if isRefreshing { return "Refreshing…" }
+        if checkFailed { return checkFailedLine }
+        return lastAttempt.map { "Checked \(Format.ago($0, now: now, spoken: spoken))" }
     }
 
-    /// The header's freshness line.
-    static func updated(lastUpdated: Date?, isLoading: Bool, now: Date) -> String? {
-        if isLoading { return lastUpdated == nil ? "Reading usage…" : "Refreshing…" }
-        return lastUpdated.map { "Updated \(Format.ago($0, now: now))" }
+    static let checkFailedLine = "Couldn't check usage. Try Refresh."
+    /// Cause lines for a source that failed (design §4.7); its own text goes to the log.
+    static let timedOutCause = "The check took too long. Try Refresh."
+    static let sourceErrorCause = "Something went wrong while reading. Try Refresh."
+
+    /// The line under a tool's name (design §4.7): the age of its last good
+    /// reading. "Updated 12 min ago" (fresh), "Last reading 3d ago · numbers
+    /// are old" (old), "Couldn't read usage · last reading 2h ago" (error),
+    /// "No reading yet" (the whole check failed before any good reading).
+    /// Nil while loading or when nothing was found. VoiceOver gets the same
+    /// words with the durations spelled out and a comma for the dot.
+    static func dataAge(_ status: ToolStatus, now: Date, spoken: Bool = false) -> String? {
+        let separator = spoken ? ", " : " · "
+        func ago(_ date: Date) -> String { Format.ago(date, now: now, spoken: spoken) }
+        switch status.data {
+        case .current(_, let lastReading):
+            return "Updated \(ago(lastReading))"
+        case .old(_, let lastReading):
+            return (lastReading.map { "Last reading \(ago($0))" } ?? "Last reading time unknown") + "\(separator)numbers are old"
+        case .error(_, let lastReading):
+            return "Couldn't read usage\(separator)" + (lastReading.map { "last reading \(ago($0))" } ?? "no valid reading yet")
+        case .noReadingYet:
+            return "No reading yet"
+        case .loading, .notFound:
+            return nil
+        }
+    }
+
+    /// The glyph before the data-age line: the old-data or error glyph, none when fresh.
+    static func dataAgeGlyph(_ status: ToolStatus) -> GlyphKind? {
+        switch status.data {
+        case .old: .old
+        case .error: .error
+        default: nil
+        }
+    }
+
+    /// One tool's hint in the shared empty state, which has no tool headers:
+    /// the hint names its tool once. The collector's messages often name it
+    /// already.
+    static func notFoundLine(_ status: ToolStatus) -> String? {
+        guard case .notFound(let message?) = status.data else { return nil }
+        return message.contains(status.tool.name) ? message : "\(status.tool.name): \(message)"
+    }
+
+    /// A tool's hint under its own header, when the other tool has data. The
+    /// header already names the tool, so the first sentence drops it ("No
+    /// Codex session…" reads "No session…"). Later sentences keep it, since
+    /// they say where the user acts ("Use Codex once…") (design §4.7).
+    static func sectionHint(_ status: ToolStatus) -> String? {
+        guard case .notFound(let message) = status.data else { return nil }
+        let name = status.tool.name
+        guard let message else { return "Use \(name) once and it shows up here." }
+        let end = message.range(of: ". ")?.lowerBound ?? message.endIndex
+        var first = String(message[..<end])
+        if first.hasPrefix(name + " ") {
+            first.removeFirst(name.count + 1)
+            first = first.prefix(1).uppercased() + first.dropFirst()
+        } else if let range = first.range(of: " \(name) ") {
+            first.replaceSubrange(range, with: " ")
+        }
+        return first + message[end...]
     }
 
     static let emptyTitle = "No usage found yet"

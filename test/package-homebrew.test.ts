@@ -155,8 +155,9 @@ macTest("the Swift collector runs the packaged CLI using the LaunchAgent root", 
     const main = join(directory, "main.swift");
     const sources = join(repo, "app/Sources/QuotaPill");
     // The probe lives outside the keg, so walking up from the executable cannot find the collector.
-    await writeFile(main, `let reports = try await Collector.collect(only: "claude")
-for report in reports {
+    // The app always runs the full collector; the probe checks the Claude Code report.
+    await writeFile(main, `let reports = try await Collector.collect()
+for report in reports where report.harness == "claude" {
     print(report.harness, report.worstPct ?? -1)
 }
 `);

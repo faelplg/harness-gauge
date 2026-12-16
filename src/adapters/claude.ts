@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { snapshotPath, type RateLimitSnapshot } from "../../plugins/quota-pill/hooks/snapshot.ts";
 import { readJson } from "../cache.ts";
-import { clampPct, pctInRange, UnavailableError, type Adapter, type QuotaWindow } from "../types.ts";
+import { clampPct, InvalidReadingError, invalidReading, pctInRange, UnavailableError, type Adapter, type QuotaWindow } from "../types.ts";
 
 /** Known windows, in display order. Unknown kinds follow, labeled as reported. */
 const LABELS: Record<string, string> = {
@@ -24,8 +24,16 @@ const rank = (kind: string) => {
 };
 
 export function parseClaude(snapshot: RateLimitSnapshot, now: Date) {
-  if (snapshot.rateLimits.some((limit) => !Number.isFinite(limit?.percentUsed))) {
-    throw new UnavailableError("Claude Code recorded an invalid usage percentage. Use Claude Code to refresh it.");
+  // A negative % is invalid, not 0% used (AC3). Over 100 stays valid: an exceeded limit, shown as 100%.
+  if (snapshot.rateLimits.some((limit) => !Number.isFinite(limit?.percentUsed) || limit.percentUsed < 0)) {
+    throw invalidReading();
+  }
+  // Without its kind a limit cannot be told apart; dropping it could show the
+  // other one as the only limit, so the whole reading is unavailable (AC3).
+  if (snapshot.rateLimits.some((limit) => typeof limit.kind !== "string" || limit.kind.trim() === "")) {
+    throw new InvalidReadingError(
+      "The last limit saved doesn't say if it's 5-hour or weekly. Use Claude Code once to refresh it.",
+    );
   }
   const windows: QuotaWindow[] = [...snapshot.rateLimits]
     .sort((a, b) => rank(a.kind) - rank(b.kind))

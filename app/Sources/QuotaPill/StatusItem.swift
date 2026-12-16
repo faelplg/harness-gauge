@@ -93,7 +93,7 @@ final class StatusItemController: NSObject {
         let now = Date()
         show(Status.tools(
             reports: store.reports, now: now,
-            failure: store.failure, lastAttempt: store.lastAttempt
+            failure: store.failure, lastAttempt: store.lastAttempt, lastReadings: store.lastReadings
         ), now: now)
     }
 

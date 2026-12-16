@@ -10,11 +10,14 @@ struct CaptureFixture: Decodable {
         let reports: [HarnessReport]
         let loading: Bool?
         let failure: String?
-        let lastUpdated: Date?
         let lastAttempt: Date?
+        /// When each tool last had a good reading, as the store keeps it across failures.
+        let lastReadings: [String: Date]?
 
         func tools(now: Date) -> [ToolStatus] {
-            Status.tools(reports: reports, now: now, failure: failure, lastAttempt: lastAttempt)
+            Status.tools(
+                reports: reports, now: now, failure: failure, lastAttempt: lastAttempt, lastReadings: lastReadings ?? [:]
+            )
         }
     }
 
@@ -41,6 +44,9 @@ enum Captures {
     private static let barStates: [(state: String, scenario: String)] = [
         ("lasts", "all-ok"), ("runs-out", "pace-attention"), ("reached", "codex-done"),
         ("old", "stale"), ("error", "error"), ("loading", "loading"),
+        // Slice 1 of #34: Claude Code old data, an invalid value shown as
+        // unavailable (never 0%), and a failed collector run after readings.
+        ("old-claude", "claude-old"), ("invalid", "invalid-value"), ("collector-failure", "collector-failure"),
     ]
     private static let increaseContrastScenario = "pace-attention"
     /// The panel-attention capture (AC-G18, AC-G21): pace attention with the end mark.
@@ -294,7 +300,7 @@ enum Captures {
                 let sink = RegionSink()
                 let view = PanelContent(
                     tools: tools,
-                    updated: PanelText.updated(lastUpdated: scenario.lastUpdated, isLoading: scenario.loading ?? false, now: fixture.now),
+                    lastAttempt: scenario.lastAttempt, checkFailed: scenario.failure != nil,
                     now: fixture.now, theme: theme, isRefreshing: scenario.loading ?? false, animated: false
                 )
                 .padding(12)
@@ -323,13 +329,14 @@ enum Captures {
                     if ratio < 4.5 { failures.append("\(id) \(fmt(ratio))") }
                     if weakest.map({ ratio < $0.ratio }) ?? true { weakest = (id, ratio) }
                 }
-                // Each row must publish its label, % and reason, and each tool its name.
+                // Each row must publish its label, % and reason (old rows: no reason, the
+                // age is on the tool's data-age line), and each tool its name.
                 let ids = Set(sink.regions.map(\.0))
                 var expected = ["title"]
                 for status in tools where !tools.allSatisfy({ if case .notFound = $0.data { true } else { false } }) {
                     expected.append("\(status.tool.name) name")
                     for row in PanelText.rows(status, now: fixture.now) {
-                        expected += ["label", "%", "reason"].map { "\(row.accessibilityLabel): \($0)" }
+                        expected += (row.isOld ? ["label", "%"] : ["label", "%", "reason"]).map { "\(row.accessibilityLabel): \($0)" }
                     }
                 }
                 failures += expected.filter { !ids.contains($0) }.map { "\($0) not drawn" }
@@ -366,7 +373,7 @@ enum Captures {
             let tools = scenario.tools(now: fixture.now)
             let sink = MeterSink()
             let view = PanelContent(
-                tools: tools, updated: PanelText.updated(lastUpdated: scenario.lastUpdated, isLoading: false, now: fixture.now),
+                tools: tools, lastAttempt: scenario.lastAttempt, checkFailed: scenario.failure != nil,
                 now: fixture.now, theme: theme, animated: false
             )
             .padding(12)
@@ -432,6 +439,20 @@ enum Captures {
         print("\n## VoiceOver value of the item per fixture (label: \"\(Bar.accessibilityLabel)\")\n")
         for scenario in fixture.scenarios {
             print("- \(scenario.name): \(Bar.accessibilityValue(scenario.tools(now: fixture.now), now: fixture.now))")
+        }
+        print("\n## Panel header and data age per fixture: text | VoiceOver (design §4.7)\n")
+        for scenario in fixture.scenarios {
+            let loading = scenario.loading ?? false
+            let failed = scenario.failure != nil
+            let checked = PanelText.checked(lastAttempt: scenario.lastAttempt, isRefreshing: loading, checkFailed: failed, now: fixture.now) ?? "-"
+            let spoken = PanelText.checked(
+                lastAttempt: scenario.lastAttempt, isRefreshing: loading, checkFailed: failed, now: fixture.now, spoken: true
+            ) ?? "-"
+            print("- \(scenario.name) | header: \(checked) | \(spoken)")
+            for status in scenario.tools(now: fixture.now) {
+                guard let age = PanelText.dataAge(status, now: fixture.now) else { continue }
+                print("- \(scenario.name) | \(status.tool.name): \(age) | \(PanelText.dataAge(status, now: fixture.now, spoken: true) ?? "")")
+            }
         }
         print("\n## Panel rows per fixture: reason line, and VoiceOver label: value (AC-G15)\n")
         for scenario in fixture.scenarios {

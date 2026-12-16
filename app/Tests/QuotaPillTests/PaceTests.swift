@@ -323,7 +323,7 @@ struct MeterRenderTests {
         let tools = Fixture.tools([try Fixture.report(windows: [Fixture.fiveHour(45, pace: PaceTests.paceAttention)])])
         for theme in Theme.all {
             let sink = RenderedRegions()
-            let view = PanelContent(tools: tools, updated: nil, now: Fixture.now, theme: theme, animated: false)
+            let view = PanelContent(tools: tools, lastAttempt: nil, now: Fixture.now, theme: theme, animated: false)
                 .overlayPreferenceValue(CaptureRegionKey.self) { regions in
                     GeometryReader { proxy in
                         let _ = sink.record(regions.map { ($0.id, $0.color, proxy[$0.bounds]) })
@@ -350,7 +350,7 @@ struct MeterRenderTests {
         let tools = Fixture.tools([try Fixture.report(windows: [Fixture.fiveHour(100, pace: Fixture.pace("reached", basis: "limit"))])])
         for theme in Theme.all {
             let sink = RenderedRegions()
-            let view = PanelContent(tools: tools, updated: nil, now: Fixture.now, theme: theme, animated: false)
+            let view = PanelContent(tools: tools, lastAttempt: nil, now: Fixture.now, theme: theme, animated: false)
                 .overlayPreferenceValue(CaptureRegionKey.self) { regions in
                     GeometryReader { proxy in
                         let _ = sink.record(regions.map { ($0.id, $0.color, proxy[$0.bounds]) })
@@ -383,7 +383,7 @@ struct MeterRenderTests {
         #expect(row.projection == 1.001)
         for theme in Theme.all {
             let sink = RenderedMeters()
-            let view = PanelContent(tools: tools, updated: nil, now: Fixture.now, theme: theme, animated: false)
+            let view = PanelContent(tools: tools, lastAttempt: nil, now: Fixture.now, theme: theme, animated: false)
                 .overlayPreferenceValue(MeterRegionKey.self) { meters in
                     GeometryReader { proxy in
                         let _ = sink.record(meters.map { ($0.id, $0.color, $0.endMark, proxy[$0.bounds]) })

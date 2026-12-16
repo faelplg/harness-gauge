@@ -7,7 +7,7 @@ import { Database } from "bun:sqlite";
 import { parseAntigravity } from "../src/adapters/antigravity.ts";
 import { parseClaude } from "../src/adapters/claude.ts";
 import { findLatestSnapshot, parseCodex, windowMinutes } from "../src/adapters/codex.ts";
-import { isStale, STALE_AFTER_MINUTES } from "../src/collect.ts";
+import { isStale, runAdapter, STALE_AFTER_MINUTES } from "../src/collect.ts";
 import { billingFailureMessage, parseCopilot } from "../src/adapters/copilot.ts";
 import {
   normalizeAccessToken,
@@ -34,6 +34,21 @@ async function collectSnapshot(home: string, harness: HarnessId): Promise<Harnes
   const [report] = JSON.parse(output) as HarnessReport[];
   return report!;
 }
+
+describe("source errors", () => {
+  const adapter = (collect: () => Promise<never>) => ({ harness: "codex" as const, name: "Codex", short: "CX", collect });
+
+  test("a source that does not answer in time is an error marked as timed out", async () => {
+    const report = await runAdapter(adapter(() => new Promise<never>(() => {})), now, {}, 10);
+    expect(report).toMatchObject({ status: "error", timedOut: true, windows: [], message: "Query timed out." });
+  });
+
+  test("any other source failure is an error without the timeout mark", async () => {
+    const report = await runAdapter(adapter(async () => { throw new Error("EACCES: permission denied"); }), now, {}, 1_000);
+    expect(report).toMatchObject({ status: "error", windows: [], message: "EACCES: permission denied" });
+    expect(report.timedOut).toBeUndefined();
+  });
+});
 
 describe("freshness", () => {
   test("a reading is old only after more than 30 minutes", () => {
@@ -91,7 +106,7 @@ describe("claude", () => {
   test.each([
     ["a string", { percentUsed: "91" }],
     ["missing", {}],
-  ])("reports unavailable when the usage percentage is %s", async (_, usage) => {
+  ])("reports an invalid reading when the usage percentage is %s", async (_, usage) => {
     const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
     try {
       const time = Date.now();
@@ -99,9 +114,73 @@ describe("claude", () => {
         capturedAt: new Date(time - 72 * HOUR_MS),
         rateLimits: [{ kind: "seven_day", resetsAt: new Date(time + 24 * HOUR_MS), ...usage }],
       }));
-      const report = await collectSnapshot(home, "claude");
-      expect(report.status).toBe("unavailable");
-      expect(report.windows).toEqual([]);
+      expect(await collectSnapshot(home, "claude")).toMatchObject({
+        status: "invalid",
+        windows: [],
+        message: "The last reading couldn't be understood.",
+      });
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  test.each([-1, -0.5])("reports an invalid reading for a negative usage percentage (%p), never 0%", async (percentUsed) => {
+    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    try {
+      const time = Date.now();
+      await Bun.write(snapshotPath(home), JSON.stringify({
+        capturedAt: new Date(time - 60_000),
+        rateLimits: [
+          { kind: "five_hour", percentUsed, resetsAt: new Date(time + HOUR_MS) },
+          { kind: "seven_day", percentUsed: 40, resetsAt: new Date(time + 24 * HOUR_MS) },
+        ],
+      }));
+      expect(await collectSnapshot(home, "claude")).toMatchObject({
+        status: "invalid",
+        windows: [],
+        message: "The last reading couldn't be understood.",
+      });
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  test.each([
+    ["missing", {}],
+    ["empty", { kind: "" }],
+    ["only whitespace", { kind: "   " }],
+    ["not a string", { kind: 5 }],
+  ])("reports an invalid reading when a limit's kind is %s, instead of dropping that limit", async (_, kind) => {
+    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    try {
+      const time = Date.now();
+      const resetsAt = new Date(time + HOUR_MS);
+      await Bun.write(snapshotPath(home), JSON.stringify({
+        capturedAt: new Date(time - 60_000),
+        rateLimits: [{ percentUsed: 40, resetsAt, ...kind }, { kind: "seven_day", percentUsed: 55, resetsAt }],
+      }));
+      expect(await collectSnapshot(home, "claude")).toMatchObject({
+        status: "invalid",
+        windows: [],
+        message: "The last limit saved doesn't say if it's 5-hour or weekly. Use Claude Code once to refresh it.",
+      });
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  test("reports an invalid reading when the snapshot time cannot be read", async () => {
+    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    try {
+      await Bun.write(snapshotPath(home), JSON.stringify({
+        capturedAt: "not a time",
+        rateLimits: [{ kind: "five_hour", percentUsed: 40 }],
+      }));
+      expect(await collectSnapshot(home, "claude")).toMatchObject({
+        status: "invalid",
+        windows: [],
+        message: "The last reading couldn't be understood.",
+      });
     } finally {
       await rm(home, { recursive: true, force: true });
     }
@@ -148,6 +227,7 @@ describe("claude", () => {
     const write = (rateLimits: unknown[]) =>
       Bun.write(snapshotPath(home), JSON.stringify({ capturedAt: new Date().toISOString(), rateLimits }));
     try {
+      expect(await collect()).toMatchObject({ status: "unavailable" });
       expect((await collect()).message).toStartWith("No Claude Code usage recorded yet");
       await write([]);
       expect((await collect()).message).toContain("only on Pro and Max plans");
@@ -409,14 +489,32 @@ describe("codex", () => {
     ["a string", "84"],
     ["null", null],
     ["missing", undefined],
-  ])("reports unavailable when the usage percentage is %s", async (_, usedPercent) => {
+  ])("reports an invalid reading when the usage percentage is %s", async (_, usedPercent) => {
     const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
     try {
       const path = join(home, ".codex", "sessions", "session.jsonl");
       await Bun.write(path, event(new Date().toISOString(), {
         primary: { used_percent: usedPercent, window_minutes: 300 },
       }) + "\n");
-      expect(await collectSnapshot(home, "codex")).toMatchObject({ status: "unavailable", windows: [] });
+      expect(await collectSnapshot(home, "codex")).toMatchObject({ status: "invalid", windows: [], message: "The last reading couldn't be understood." });
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  test.each([-1, -0.5])("reports an invalid reading for a negative usage percentage (%p), never 0%", async (usedPercent) => {
+    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    try {
+      const path = join(home, ".codex", "sessions", "session.jsonl");
+      await Bun.write(path, event(new Date().toISOString(), {
+        primary: { used_percent: usedPercent, window_minutes: 300 },
+        secondary: { used_percent: 20, window_minutes: 10080 },
+      }) + "\n");
+      expect(await collectSnapshot(home, "codex")).toMatchObject({
+        status: "invalid",
+        windows: [],
+        message: "The last reading couldn't be understood.",
+      });
     } finally {
       await rm(home, { recursive: true, force: true });
     }
@@ -426,7 +524,7 @@ describe("codex", () => {
     expect(() => parseCodex({
       timestamp: now,
       rateLimits: { primary: { used_percent: Infinity } },
-    }, now)).toThrow("Codex recorded an invalid usage percentage.");
+    }, now)).toThrow("The last reading couldn't be understood.");
   });
 
   test("uses the last complete event with rate limits", () => {
@@ -473,13 +571,30 @@ describe("codex", () => {
   test.each([
     [300, 300], [10080, 10080], [300.5, undefined], [0, undefined], [-300, undefined],
     [Number.NaN, undefined], [Infinity, undefined], ["300", undefined], [null, undefined], [undefined, undefined],
-  ] as const)("keeps window_minutes %p only as a positive whole number", (raw, expected) => {
-    expect(windowMinutes(raw)).toBe(expected);
-    const { windows } = parseCodex({ timestamp: now, rateLimits: { primary: { used_percent: 5, window_minutes: raw as never } } }, now);
-    expect(windows[0]?.windowMinutes).toBe(expected);
+  ] as const)("keeps window_minutes %p only as a positive whole number", (raw) => {
+    expect(windowMinutes(raw)).toBe(typeof raw === "number" && Number.isInteger(raw) && raw > 0 ? raw : undefined);
   });
 
-  test("a malformed Codex window length leaves the Claude Code reading intact in the JSON", async () => {
+  test.each([[300, 300], [10080, 10080], [null, undefined], [undefined, undefined]] as const)(
+    "reads a window_minutes of %p as a length or as an unknown window",
+    (raw, expected) => {
+      const { windows } = parseCodex({ timestamp: now, rateLimits: { primary: { used_percent: 5, window_minutes: raw as never } } }, now);
+      expect(windows[0]?.windowMinutes).toBe(expected);
+    },
+  );
+
+  test.each([[300.5], [0], [-300], [Number.NaN], [Infinity], ["300"]] as const)(
+    "reports an invalid reading for a malformed window_minutes %p, never an unknown window",
+    (raw) => {
+      // With a valid weekly window beside it, accepting it as unknown would show Codex as weekly-only.
+      expect(() => parseCodex({ timestamp: now, rateLimits: {
+        primary: { used_percent: 5, window_minutes: raw as never },
+        secondary: { used_percent: 20, window_minutes: 10080 },
+      } }, now)).toThrow("The last reading couldn't be understood.");
+    },
+  );
+
+  test("a malformed Codex window length makes Codex invalid and leaves the Claude Code reading intact in the JSON", async () => {
     const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
     try {
       const time = Date.now();
@@ -489,6 +604,7 @@ describe("codex", () => {
       }));
       await Bun.write(join(home, ".codex", "sessions", "session.jsonl"), event(new Date(time - 60_000).toISOString(), {
         primary: { used_percent: 12, window_minutes: 300.5, resets_at: Math.floor((time + HOUR_MS) / 1000) },
+        secondary: { used_percent: 20, window_minutes: 10080 },
       }) + "\n");
       const child = Bun.spawn([process.execPath, "src/cli.ts", "--no-alerts"], {
         cwd: join(import.meta.dir, ".."),
@@ -499,8 +615,9 @@ describe("codex", () => {
       expect(await child.exited).toBe(0);
       expect(reports.map((r) => [r.harness, r.status, r.windows.map((w) => [w.usedPct, w.windowMinutes ?? null])])).toEqual([
         ["claude", "ok", [[45, 300]]],
-        ["codex", "ok", [[12, null]]],
+        ["codex", "invalid", []],
       ]);
+      expect(reports[1]?.message).toBe("The last reading couldn't be understood.");
     } finally {
       await rm(home, { recursive: true, force: true });
     }

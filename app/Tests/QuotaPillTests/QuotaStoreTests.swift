@@ -4,10 +4,10 @@ import Testing
 
 @MainActor
 struct QuotaStoreTests {
-    @Test func failedFullRefreshClearsTheHeadlineReadings() async throws {
+    @Test func failedFullRefreshNeverShowsAReadingWithoutALimitAsAPercent() async throws {
         let report = try reading()
         var shouldFail = false
-        let store = QuotaStore { _, _ in
+        let store = QuotaStore { _ in
             if shouldFail { throw CollectorError.failed("Collector failed") }
             return [report]
         }
@@ -17,12 +17,13 @@ struct QuotaStoreTests {
 
         shouldFail = true
         await store.refresh()?.value
-        #expect(store.reports.isEmpty)
+        // The failed check keeps the latest state: this reading has no 5-hour or
+        // weekly limit, so it shows no number, before the failure or after it.
+        #expect(store.reports == [report])
         #expect(store.failure == "Collector failed")
         let segments = Bar.segments(Status.tools(reports: store.reports, now: .now, failure: store.failure))
-        #expect(segments.map(\.glyph) == [.error, .error])
+        #expect(segments.map(\.glyph) == [.empty, .empty])
         #expect(segments.allSatisfy { !($0.text ?? "").contains("%") })
-        #expect(store.lastUpdated == nil)
         #expect(store.lastAttempt != nil)
 
         shouldFail = false
@@ -31,56 +32,26 @@ struct QuotaStoreTests {
         #expect(store.failure == nil)
     }
 
-    @Test func failedSingleRefreshReplacesItsHeadlinePercentageWithAnError() async throws {
-        let claude = try reading()
-        let codex = try reading(harness: "codex", name: "Codex", short: "CX")
-        var shouldFail = false
-        let store = QuotaStore { only, _ in
-            if shouldFail { throw CollectorError.failed("Collector failed") }
-            return only == nil ? [claude, codex] : [claude]
-        }
-
+    @Test func aSourceErrorReportIsLoggedWithItsToolAndMessage() async throws {
+        let failed = try JSONDecoder().decode(HarnessReport.self, from: Data(#"""
+        {"harness": "codex", "name": "Codex", "status": "error", "windows": [], "message": "Query timed out."}
+        """#.utf8))
+        let invalid = try JSONDecoder().decode(HarnessReport.self, from: Data(#"""
+        {"harness": "claude", "name": "Claude Code", "status": "invalid", "windows": [],
+         "message": "The last reading couldn't be understood."}
+        """#.utf8))
+        var logged: [String] = []
+        let store = QuotaStore(collect: { _ in [invalid, failed] }, log: { logged.append($0) })
         await store.refresh()?.value
-        #expect(store.reports.first?.worstPct == 91)
-
-        shouldFail = true
-        await store.refresh(harness: "claude")?.value
-        let failed = try #require(store.reports.first(where: { $0.harness == "claude" }))
-        #expect(failed.status == .error)
-        let segments = Bar.segments(Status.tools(reports: store.reports, now: .now))
-        #expect(segments.first == BarSegment(tool: .claude, glyph: .error, text: "–"))
-        #expect(failed.message == "Collector failed")
-        #expect(store.reports.first(where: { $0.harness == "codex" })?.worstPct == 91)
-
-        shouldFail = false
-        await store.refresh(harness: "claude")?.value
-        #expect(store.reports.first?.worstPct == 91)
+        // The panel hides it; the log keeps the cause. Only error reports, only their tool and message.
+        #expect(logged == ["Harness Gauge: Codex usage read failed: Query timed out."])
     }
 
-    @Test func lateSingleRefreshFailureKeepsTheNewerFullRefreshReading() async throws {
-        let report = try reading()
-        let (started, signalStarted) = AsyncStream<Void>.makeStream()
-        var finishSingle: CheckedContinuation<[HarnessReport], any Error>?
-        let store = QuotaStore { only, _ in
-            guard only != nil else { return [report] }
-            return try await withCheckedThrowingContinuation { continuation in
-                finishSingle = continuation
-                signalStarted.finish()
-            }
-        }
-
+    @Test func aFailedCheckIsLogged() async throws {
+        var logged: [String] = []
+        let store = QuotaStore(collect: { _ in throw CollectorError.failed("The collector exited with code 1.") }, log: { logged.append($0) })
         await store.refresh()?.value
-        let single = try #require(store.refresh(harness: "claude"))
-        var iterator = started.makeAsyncIterator()
-        _ = await iterator.next()
-        let finish = try #require(finishSingle)
-
-        await store.refresh()?.value
-        finish.resume(throwing: CollectorError.failed("Collector failed"))
-        await single.value
-
-        #expect(store.reports.first?.status == .ok)
-        #expect(store.reports.first?.worstPct == 91)
+        #expect(logged == ["Harness Gauge: usage check failed: The collector exited with code 1."])
     }
 
     private func reading(

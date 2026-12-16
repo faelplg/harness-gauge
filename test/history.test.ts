@@ -145,7 +145,7 @@ describe("readings", () => {
     expect(await readdir(dir)).toEqual([]);
   });
 
-  test.each([150, -1])("a Claude Code %p%% is shown clamped but never recorded as a reading", (percentUsed) => {
+  test.each([150, 100.5])("a Claude Code %p%% is shown clamped but never recorded as a reading", (percentUsed) => {
     const parsed = parseClaude({
       capturedAt: new Date(at(-1)).toISOString(),
       rateLimits: [
@@ -153,7 +153,7 @@ describe("readings", () => {
         { kind: "seven_day", percentUsed: 40, resetsAt: new Date(at(5000)).toISOString() },
       ],
     } as never, now);
-    expect(parsed.windows[0]).toMatchObject({ usedPct: percentUsed > 100 ? 100 : 0, pctOutOfRange: true });
+    expect(parsed.windows[0]).toMatchObject({ usedPct: 100, pctOutOfRange: true });
     expect(parsed.windows[1]!.pctOutOfRange).toBeUndefined();
     const claude: HarnessReport = { harness: "claude", name: "Claude Code", short: "CC", ...parsed };
     // A history that was lasting at 30%: a synthetic 100% would mark it reached, a synthetic 0% would flatten it.
@@ -318,7 +318,7 @@ describe("file", () => {
     expect(keys.length).toBe(75);
   }, 30_000);
 
-  test.each([150, -1])("end to end: a Codex %p%% is shown clamped, gets no pace and stays out of the saved history", async (pct) => {
+  test.each([150, 100.5])("end to end: a Codex %p%% is shown clamped, gets no pace and stays out of the saved history", async (pct) => {
     const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
     try {
       const time = Date.now();
@@ -339,7 +339,7 @@ describe("file", () => {
       expect(await child.exited).toBe(0);
       const codex = (JSON.parse(stdout) as HarnessReport[]).find((r) => r.harness === "codex")!;
       const [primary, secondary] = codex.windows;
-      expect(primary).toMatchObject({ usedPct: pct > 100 ? 100 : 0, pctOutOfRange: true });
+      expect(primary).toMatchObject({ usedPct: 100, pctOutOfRange: true });
       expect(primary!.pace).toBeUndefined();
       expect(secondary!.pace).toMatchObject({ state: "lasts", basis: "early" });
       const saved = JSON.parse(await readFile(join(home, "cache", "quota-pill", "history.json"), "utf8"));

@@ -75,24 +75,23 @@ describe("type sizes (AC-G19)", () => {
   });
 
   // Primary: title, tool names, row labels, % (>= 13 pt). Secondary: reason and
-  // reset lines, "Updated …", legend, data age and other notes (>= 11 pt).
+  // reset lines, "Checked …", legend, data age and other notes (>= 11 pt).
   test.each([
     ["PanelView.swift", 'Text("Harness Gauge")', "title"],
     ["PanelView.swift", "Text(status.tool.name)", "primary"],
     ["PanelView.swift", "Text(row.kind.title)", "primary"],
     ["PanelView.swift", "Text(row.pctText)", "primary"],
     ["PanelView.swift", "Text(PanelText.emptyTitle)", "primary"],
-    ["PanelView.swift", "Text(title)", "primary"],
     ["BarView.swift", "Text(text)", "bar"],
     ["PanelView.swift", "Text(row.reason)", "secondary"],
-    ["PanelView.swift", "Text(updated)", "secondary"],
-    ["PanelView.swift", "Text(lastReading.map", "secondary"],
-    ["PanelView.swift", "Text(PanelText.oldNotice(", "secondary"],
+    ["PanelView.swift", "Text(checked)", "secondary"],
+    ["PanelView.swift", "Text(age)", "secondary"],
+    ["PanelView.swift", "Text(cause)", "secondary"],
     ["PanelView.swift", "Text(PanelText.weeklyOnlyLine(", "secondary"],
     ["PanelView.swift", "Text(PanelText.emptyBody)", "secondary"],
     ["PanelView.swift", 'Text("Reading usage…")', "secondary"],
-    ["PanelView.swift", "Text(line)", "secondary"],
-    ["PanelView.swift", 'Text("\\(status.tool.name): \\(message)")', "secondary"],
+    ["PanelView.swift", "Text(note)", "secondary"],
+    ["PanelView.swift", "Text(hint)", "secondary"],
   ])("%s %s uses Typography.%s", async (file, call, role) => {
     const text = await Bun.file(join(sources, file)).text();
     const start = text.indexOf(call);
@@ -198,5 +197,57 @@ describe("VoiceOver bindings (AC-G15, CDO: attention never without its reason)",
     expect(show.slice(0, show.indexOf("static func apply"))).toMatch(/Self\.apply\(\s*tools, now: now,[\s\S]*?to: button\s*\)/);
     const apply = body(text, "static func apply(");
     expect(apply).toContain("button.setAccessibilityValue(Bar.accessibilityValue(tools, now: now))");
+  });
+});
+
+describe("freshness wiring (#34 slice 1, design §4.7)", () => {
+  // The texts are checked in FreshnessTests.swift through Status and
+  // PanelText; these pin that the live views pass them what they need.
+  test("the live panel and the menu bar item get each tool's last reading time from the store", async () => {
+    const panel = await Bun.file(join(sources, "PanelView.swift")).text();
+    const live = structBody(panel, "PanelView");
+    expect(live).toMatch(/Status\.tools\([\s\S]*?lastReadings: store\.lastReadings[\s\S]*?\)/);
+    // PanelContent's own argument, after Status.tools(...), which passes lastAttempt too.
+    expect(live).toMatch(/PanelContent\(\s*tools: Status\.tools\([^)]*\),\s*lastAttempt: store\.lastAttempt,/);
+    const item = await Bun.file(join(sources, "StatusItem.swift")).text();
+    const render = item.slice(item.indexOf("func render()"), item.indexOf("func show("));
+    expect(render).toMatch(/Status\.tools\([\s\S]*?lastReadings: store\.lastReadings[\s\S]*?\)/);
+  });
+
+  test("the live panel tells the header when the whole check failed", async () => {
+    const live = structBody(await Bun.file(join(sources, "PanelView.swift")).text(), "PanelView");
+    expect(live).toMatch(/lastAttempt: store\.lastAttempt,\s*checkFailed: store\.failure != nil,/);
+    // "Couldn't check usage. Try Refresh." does not fit beside the title: it wraps, never truncates.
+    const panel = await Bun.file(join(sources, "PanelView.swift")).text();
+    const header = panel.slice(panel.indexOf("private var header: some View"), panel.indexOf("private var divider"));
+    expect(header).toMatch(/Text\(checked\)[^\n]*\n(?:\s+(?:\.|\/\/)[^\n]*\n)*?\s+\.fixedSize\(horizontal: false, vertical: true\)/);
+  });
+
+  test("\"No usage found yet\" is only the shared empty state, and old rows have no separate banner", async () => {
+    const panel = await Bun.file(join(sources, "PanelView.swift")).text();
+    expect(panel.split("PanelText.emptyTitle").length - 1).toBe(1);
+    const empty = panel.slice(panel.indexOf("private var emptyState: some View"), panel.indexOf("private var legend"));
+    expect(empty).toContain("Text(PanelText.emptyTitle)");
+    for (const { name, text } of await swiftSources()) {
+      expect({ name, banner: text.includes("No new reading for") || text.includes("oldNotice") }).toEqual({ name, banner: false });
+    }
+  });
+
+  test("a hint under a tool header drops the tool name; the fully empty panel keeps it", async () => {
+    const panel = await Bun.file(join(sources, "PanelView.swift")).text();
+    const section = structBody(panel, "ToolSection");
+    expect(section).toMatch(/case \.notFound:\s*(?:\/\/[^\n]*\s*)*if let note = PanelText\.sectionHint\(status\)/);
+    expect(section).not.toContain("notFoundLine");
+    const empty = panel.slice(panel.indexOf("private var emptyState: some View"), panel.indexOf("private var legend"));
+    expect(empty).toContain("if let hint = PanelText.notFoundLine(status)");
+    expect(empty).not.toContain("sectionHint");
+  });
+
+  test("VoiceOver hears the header and the data-age line with the durations spelled out", async () => {
+    const panel = await Bun.file(join(sources, "PanelView.swift")).text();
+    const header = panel.slice(panel.indexOf("private var header: some View"), panel.indexOf("private var divider"));
+    expect(header).toMatch(/Text\(checked\)[\s\S]*?\.accessibilityLabel\(\s*PanelText\.checked\([^)]*spoken: true\s*\)/);
+    const section = structBody(panel, "ToolSection");
+    expect(section).toMatch(/\.accessibilityLabel\(\s*\[status\.tool\.name, PanelText\.dataAge\(status, now: now, spoken: true\)\]/);
   });
 });

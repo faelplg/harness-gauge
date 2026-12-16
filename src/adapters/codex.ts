@@ -1,7 +1,7 @@
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { clampPct, pctInRange, UnavailableError, type Adapter, type QuotaWindow } from "../types.ts";
+import { clampPct, invalidReading, pctInRange, UnavailableError, type Adapter, type QuotaWindow } from "../types.ts";
 
 interface RawWindow {
   used_percent?: unknown;
@@ -63,8 +63,14 @@ export function parseCodex(snapshot: CodexSnapshot, now: Date) {
   })) {
     if (!raw) continue;
     const usedPct = raw.used_percent;
-    if (typeof usedPct !== "number" || !Number.isFinite(usedPct)) {
-      throw new UnavailableError("Codex recorded an invalid usage percentage. Use Codex to refresh it.");
+    // A negative % is invalid, not 0% used (AC3). Over 100 stays valid: an exceeded limit, shown as 100%.
+    if (typeof usedPct !== "number" || !Number.isFinite(usedPct) || usedPct < 0) {
+      throw invalidReading();
+    }
+    // A present length must be a positive whole number. Read as "unknown", a malformed one
+    // could leave the other window shown as current and alone (AC3). Absent or null is unknown.
+    if (raw.window_minutes != null && windowMinutes(raw.window_minutes) === undefined) {
+      throw invalidReading();
     }
     const resetsAt = raw.resets_at ? new Date(raw.resets_at * 1000) : undefined;
     const expired = resetsAt !== undefined && resetsAt <= now;

@@ -49,10 +49,9 @@ enum Collector {
         throw CollectorError.failed("Cannot locate the collector. Set QUOTA_PILL_ROOT to the project root.")
     }
 
-    /// - Parameters:
-    ///   - only: Restricts the run to one harness.
-    ///   - force: Marks a manual refresh. Current adapters read the same sources either way.
-    static func collect(only harness: String? = nil, force: Bool = false) async throws -> [HarnessReport] {
+    /// Runs the full collector, which also evaluates alerts.
+    /// - Parameter force: Marks a manual refresh. Current adapters read the same sources either way.
+    static func collect(force: Bool = false) async throws -> [HarnessReport] {
         let root = try projectRoot()
         let bunCandidates = [root.appendingPathComponent("libexec/bun")]
             + searchPath.map { URL(fileURLWithPath: $0).appendingPathComponent("bun") }
@@ -63,17 +62,54 @@ enum Collector {
         guard FileManager.default.fileExists(atPath: cli) else {
             throw CollectorError.failed("Cannot locate the collector. Set QUOTA_PILL_ROOT to the project root.")
         }
-        let data = try await run(bun, arguments: arguments(cli: cli, only: harness, force: force))
-        return try decoder.decode([HarnessReport].self, from: data)
+        let data = try await run(bun, arguments: arguments(cli: cli, force: force))
+        return try decode(data)
     }
 
-    /// Only a full refresh evaluates alerts; a single-harness refresh would
-    /// otherwise race it over the alert state.
-    static func arguments(cli: String, only harness: String?, force: Bool) -> [String] {
-        var arguments = [cli]
-        if let harness { arguments += ["--only", harness, "--no-alerts"] }
-        if force { arguments.append("--force") }
-        return arguments
+    /// The collector's reports. A report that cannot be decoded is left out,
+    /// so its tool shows as unavailable and the other tool stays usable (AC3).
+    /// When there were reports and none decodes, the run failed: it is not
+    /// "nothing found".
+    /// - Parameter log: Where each dropped report is noted: its position, its
+    ///   tool id when it has one, and which field was wrong, never a value.
+    static func decode(_ data: Data, log: (String) -> Void = { NSLog("%@", $0) }) throws -> [HarnessReport] {
+        let decoded = try decoder.decode([Lossy<HarnessReport>].self, from: data)
+        let tools = (try? decoder.decode([Lossy<ToolName>].self, from: data)) ?? []
+        for (index, element) in decoded.enumerated() {
+            guard let error = element.error else { continue }
+            let tool = tools.indices.contains(index) ? tools[index].value?.harness : nil
+            log("Harness Gauge: dropped report \(index + 1) of \(decoded.count) (\(tool ?? "no tool name")): \(reason(error))")
+        }
+        let reports = decoded.compactMap(\.value)
+        if reports.isEmpty && !decoded.isEmpty {
+            throw CollectorError.failed("The app could not read the collector output.")
+        }
+        return reports
+    }
+
+    /// Just a report's tool id, to say which report was dropped.
+    private struct ToolName: Decodable {
+        let harness: String
+    }
+
+    /// Which field made a report unreadable. Only names from the coding path:
+    /// the decoder's own description can quote the value.
+    private static func reason(_ error: Error) -> String {
+        func field(_ path: [CodingKey], _ key: CodingKey? = nil) -> String {
+            // The first element is the report's place in the list, already said.
+            let names = (path.dropFirst() + (key.map { [$0] } ?? [])).map { $0.intValue.map(String.init) ?? $0.stringValue }
+            return names.isEmpty ? "the report" : "\"\(names.joined(separator: "."))\""
+        }
+        switch error as? DecodingError {
+        case .keyNotFound(let key, let context): return "missing \(field(context.codingPath, key))"
+        case .valueNotFound(_, let context): return "missing \(field(context.codingPath))"
+        case .typeMismatch(_, let context), .dataCorrupted(let context): return "unreadable \(field(context.codingPath))"
+        default: return "unreadable report"
+        }
+    }
+
+    static func arguments(cli: String, force: Bool) -> [String] {
+        force ? [cli, "--force"] : [cli]
     }
 
     static let decoder: JSONDecoder = {
