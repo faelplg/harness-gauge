@@ -7,7 +7,7 @@ import { Database } from "bun:sqlite";
 import { parseAntigravity } from "../src/adapters/antigravity.ts";
 import { parseClaude } from "../src/adapters/claude.ts";
 import { findLatestSnapshot, parseCodex, windowMinutes } from "../src/adapters/codex.ts";
-import { isStale, STALE_AFTER_MINUTES } from "../src/collect.ts";
+import { isStale, runAdapter, STALE_AFTER_MINUTES } from "../src/collect.ts";
 import { billingFailureMessage, parseCopilot } from "../src/adapters/copilot.ts";
 import {
   normalizeAccessToken,
@@ -34,6 +34,21 @@ async function collectSnapshot(home: string, harness: HarnessId): Promise<Harnes
   const [report] = JSON.parse(output) as HarnessReport[];
   return report!;
 }
+
+describe("source errors", () => {
+  const adapter = (collect: () => Promise<never>) => ({ harness: "codex" as const, name: "Codex", short: "CX", collect });
+
+  test("a source that does not answer in time is an error marked as timed out", async () => {
+    const report = await runAdapter(adapter(() => new Promise<never>(() => {})), now, {}, 10);
+    expect(report).toMatchObject({ status: "error", timedOut: true, windows: [], message: "Query timed out." });
+  });
+
+  test("any other source failure is an error without the timeout mark", async () => {
+    const report = await runAdapter(adapter(async () => { throw new Error("EACCES: permission denied"); }), now, {}, 1_000);
+    expect(report).toMatchObject({ status: "error", windows: [], message: "EACCES: permission denied" });
+    expect(report.timedOut).toBeUndefined();
+  });
+});
 
 describe("freshness", () => {
   test("a reading is old only after more than 30 minutes", () => {
@@ -102,7 +117,7 @@ describe("claude", () => {
       expect(await collectSnapshot(home, "claude")).toMatchObject({
         status: "invalid",
         windows: [],
-        message: "Claude Code sent a reading the app couldn't understand.",
+        message: "The last reading couldn't be understood.",
       });
     } finally {
       await rm(home, { recursive: true, force: true });
@@ -123,7 +138,7 @@ describe("claude", () => {
       expect(await collectSnapshot(home, "claude")).toMatchObject({
         status: "invalid",
         windows: [],
-        message: "Claude Code sent a reading the app couldn't understand.",
+        message: "The last reading couldn't be understood.",
       });
     } finally {
       await rm(home, { recursive: true, force: true });
@@ -147,7 +162,7 @@ describe("claude", () => {
       expect(await collectSnapshot(home, "claude")).toMatchObject({
         status: "invalid",
         windows: [],
-        message: "Claude Code saved a limit without saying if it's 5-hour or weekly. Use Claude Code once to refresh it.",
+        message: "The last limit saved doesn't say if it's 5-hour or weekly. Use Claude Code once to refresh it.",
       });
     } finally {
       await rm(home, { recursive: true, force: true });
@@ -164,7 +179,7 @@ describe("claude", () => {
       expect(await collectSnapshot(home, "claude")).toMatchObject({
         status: "invalid",
         windows: [],
-        message: "Claude Code sent a reading the app couldn't understand.",
+        message: "The last reading couldn't be understood.",
       });
     } finally {
       await rm(home, { recursive: true, force: true });
@@ -481,7 +496,7 @@ describe("codex", () => {
       await Bun.write(path, event(new Date().toISOString(), {
         primary: { used_percent: usedPercent, window_minutes: 300 },
       }) + "\n");
-      expect(await collectSnapshot(home, "codex")).toMatchObject({ status: "invalid", windows: [], message: "Codex sent a reading the app couldn't understand." });
+      expect(await collectSnapshot(home, "codex")).toMatchObject({ status: "invalid", windows: [], message: "The last reading couldn't be understood." });
     } finally {
       await rm(home, { recursive: true, force: true });
     }
@@ -498,7 +513,7 @@ describe("codex", () => {
       expect(await collectSnapshot(home, "codex")).toMatchObject({
         status: "invalid",
         windows: [],
-        message: "Codex sent a reading the app couldn't understand.",
+        message: "The last reading couldn't be understood.",
       });
     } finally {
       await rm(home, { recursive: true, force: true });
@@ -509,7 +524,7 @@ describe("codex", () => {
     expect(() => parseCodex({
       timestamp: now,
       rateLimits: { primary: { used_percent: Infinity } },
-    }, now)).toThrow("Codex sent a reading the app couldn't understand.");
+    }, now)).toThrow("The last reading couldn't be understood.");
   });
 
   test("uses the last complete event with rate limits", () => {

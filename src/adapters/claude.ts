@@ -26,13 +26,13 @@ const rank = (kind: string) => {
 export function parseClaude(snapshot: RateLimitSnapshot, now: Date) {
   // A negative % is invalid, not 0% used (AC3). Over 100 stays valid: an exceeded limit, shown as 100%.
   if (snapshot.rateLimits.some((limit) => !Number.isFinite(limit?.percentUsed) || limit.percentUsed < 0)) {
-    throw invalidReading("Claude Code");
+    throw invalidReading();
   }
   // Without its kind a limit cannot be told apart; dropping it could show the
   // other one as the only limit, so the whole reading is unavailable (AC3).
   if (snapshot.rateLimits.some((limit) => typeof limit.kind !== "string" || limit.kind.trim() === "")) {
     throw new InvalidReadingError(
-      "Claude Code saved a limit without saying if it's 5-hour or weekly. Use Claude Code once to refresh it.",
+      "The last limit saved doesn't say if it's 5-hour or weekly. Use Claude Code once to refresh it.",
     );
   }
   const windows: QuotaWindow[] = [...snapshot.rateLimits]

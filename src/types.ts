@@ -65,6 +65,8 @@ export interface HarnessReport {
   dataAsOf?: Date;
   /** Compact age of a stale reading, such as "6h" or "2d". */
   staleAge?: string;
+  /** Set on an "error" report when the source did not answer in time, so the app can say so without reading the message. */
+  timedOut?: true;
 }
 
 export interface CollectOptions {
@@ -85,9 +87,12 @@ export class UnavailableError extends Error {}
 /** Thrown when the source has a reading the collector cannot use; reported as status "invalid". */
 export class InvalidReadingError extends UnavailableError {}
 
-/** The cause the app shows for an invalid reading (design §4.7). */
-export function invalidReading(name: string): InvalidReadingError {
-  return new InvalidReadingError(`${name} sent a reading the app couldn't understand.`);
+/**
+ * The cause the app shows for an invalid reading (design §4.7). It sits under
+ * the tool's name, so it does not repeat it.
+ */
+export function invalidReading(): InvalidReadingError {
+  return new InvalidReadingError("The last reading couldn't be understood.");
 }
 
 /** Whether a source's % is a real reading in 0-100, before any clamping. */

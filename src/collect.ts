@@ -21,17 +21,29 @@ export function isStale(ageMs: number): boolean {
   return ageMs > STALE_AFTER_MINUTES * 60_000;
 }
 
-async function run(adapter: Adapter, now: Date, options: CollectOptions): Promise<HarnessReport> {
+class TimeoutError extends Error {}
+
+/**
+ * Runs one adapter into a report. A failure never throws: it becomes an
+ * "invalid", "unavailable" or "error" report, and an error from a source that
+ * did not answer within `timeoutMs` is marked `timedOut`.
+ */
+export async function runAdapter(
+  adapter: Adapter,
+  now: Date,
+  options: CollectOptions,
+  timeoutMs = TIMEOUT_MS,
+): Promise<HarnessReport> {
   const base = { harness: adapter.harness, name: adapter.name, short: adapter.short };
   try {
     const timeout = new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error("Query timed out.")), TIMEOUT_MS).unref(),
+      setTimeout(() => reject(new TimeoutError("Query timed out.")), timeoutMs).unref(),
     );
     const report = await Promise.race([adapter.collect(now, options), timeout]);
     if (report.status === "ok" && report.dataAsOf) {
       const ageMs = now.getTime() - report.dataAsOf.getTime();
       if (!Number.isFinite(ageMs)) {
-        throw invalidReading(adapter.name);
+        throw invalidReading();
       }
       if (isStale(ageMs)) {
         return { ...base, ...report, status: "stale", staleAge: formatAge(ageMs) };
@@ -45,6 +57,7 @@ async function run(adapter: Adapter, now: Date, options: CollectOptions): Promis
       status: err instanceof InvalidReadingError ? "invalid" : err instanceof UnavailableError ? "unavailable" : "error",
       windows: [],
       message,
+      ...(err instanceof TimeoutError ? { timedOut: true as const } : {}),
     };
   }
 }
@@ -54,7 +67,7 @@ export function collectAll(
   { only, ...options }: CollectOptions & { only?: HarnessId[] } = {},
 ): Promise<HarnessReport[]> {
   const selected = only ? adapters.filter((a) => only.includes(a.harness)) : adapters;
-  return Promise.all(selected.map((a) => run(a, now, options)));
+  return Promise.all(selected.map((a) => runAdapter(a, now, options)));
 }
 
 /**
