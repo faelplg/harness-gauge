@@ -104,6 +104,37 @@ struct ShotsTests {
         #expect(differing.isEmpty, "\(differing)")
     }
 
+    /// Feeds `settle` a fixed sequence of renders, one letter per render.
+    private func settle(_ sequence: String, warmup: Int = Shots.warmup) throws -> String {
+        var renders = sequence.map { Data(String($0).utf8) }.makeIterator()
+        return String(decoding: try Shots.settle({ renders.next() }, name: "test", warmup: warmup), as: UTF8.self)
+    }
+
+    @Test func settleKeepsTheRenderAfterTheWarmup() throws {
+        // The warmup itself repeats, then the settled render follows.
+        #expect(try settle("XXYYY", warmup: 2) == "Y")
+        #expect(try settle("XXXYYY") == "Y")
+        // The bar's real pattern: three warmup renders, then the settled one.
+        #expect(try settle("DDDFFF") == "F")
+        // A second candidate that has not repeated yet may replace the first.
+        #expect(try settle("WWWABBB") == "B")
+    }
+
+    @Test func settleFailsOnARenderThatFlips() {
+        #expect(throws: CollectorError.self) { try settle("ABABAA", warmup: 0) }
+        #expect(throws: CollectorError.self) { try settle("ABABAA") }
+        // Changing after two identical renders is a failure, not a new candidate.
+        #expect(throws: CollectorError.self) { try settle("WWWYYZZZ") }
+    }
+
+    @Test func settleFailsWithoutEnoughRenders() {
+        // Never three in a row within the cap of eight renders.
+        #expect(throws: CollectorError.self) { try settle("WWWABCDE") }
+        // The renderer gives nothing.
+        #expect(throws: CollectorError.self) { try settle("") }
+        #expect(throws: CollectorError.self) { try settle("WWWYY") }
+    }
+
     /// AC8: the Increase Contrast pass is really drawn with Increase Contrast.
     /// The views take every colour from `Theme`, never from the system, so the
     /// pass sets `Theme.increaseContrast`; its pixels must carry the Increase

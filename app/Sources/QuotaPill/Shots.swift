@@ -92,7 +92,7 @@ enum Shots {
         var entries: [Manifest.File] = []
         for shot in plan {
             let png = try self.png(shot, fixture: fixture)
-            try png.write(to: dir.appendingPathComponent(shot.file))
+            try png.write(to: dir.appendingPathComponent(shot.file), options: .atomic)
             entries.append(Manifest.File(
                 file: shot.file, kind: shot.kind, state: shot.state, appearance: shot.appearance.rawValue,
                 increaseContrast: shot.increaseContrast, background: shot.background?.hex,
@@ -106,7 +106,7 @@ enum Shots {
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        try (encoder.encode(manifest) + Data("\n".utf8)).write(to: dir.appendingPathComponent("manifest.json"))
+        try (encoder.encode(manifest) + Data("\n".utf8)).write(to: dir.appendingPathComponent("manifest.json"), options: .atomic)
         return entries.map(\.file)
     }
 
@@ -136,22 +136,41 @@ enum Shots {
             }
             return image.flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
         }
-        // ImageRenderer draws the first two or three renders of a view in a
-        // process slightly differently (antialiased edges move by 1-4/255, by
-        // what was drawn before), then settles on the same bytes whatever the
-        // history. Keep the settled render, so a shot never depends on the order.
-        var previous: Data?
-        for attempt in 1...maxRenders {
-            guard let png = draw() else { break }
-            if attempt >= minRenders, png == previous { return png }
-            previous = png
-        }
-        throw CollectorError.failed("Could not render \(shot.file) to the same bytes twice in a row.")
+        return try settle(draw, name: shot.file)
     }
 
-    /// Renders per shot before one may be kept, and the most tried.
-    static let minRenders = 4
-    static let maxRenders = 12
+    /// ImageRenderer draws the first two or three renders of a view in a
+    /// process slightly differently (antialiased edges move by 1-4/255, by
+    /// what was drawn before), then settles on the same bytes whatever the
+    /// history. `settle` drops `warmup` renders, then needs `repeats` identical
+    /// renders in a row, within `maxRenders` in all. A render that differs after
+    /// the candidate has already repeated is an error, so a render that flips
+    /// between variants fails instead of keeping a lucky pair.
+    static let warmup = 3
+    static let repeats = 3
+    static let maxRenders = 8
+
+    static func settle(
+        _ draw: () -> Data?, name: String, warmup: Int = warmup, repeats: Int = repeats, maxRenders: Int = maxRenders
+    ) throws -> Data {
+        var candidate: Data?
+        var run = 0
+        for attempt in 1...maxRenders {
+            guard let png = draw() else { throw CollectorError.failed("Could not render \(name).") }
+            if attempt <= warmup { continue }
+            if png == candidate {
+                run += 1
+                if run == repeats { return png }
+            } else {
+                if run >= 2 {
+                    throw CollectorError.failed("\(name) changed after rendering the same bytes \(run) times in a row.")
+                }
+                candidate = png
+                run = 1
+            }
+        }
+        throw CollectorError.failed("Could not render \(name) to the same bytes \(repeats) times in a row in \(maxRenders) renders.")
+    }
 
     /// Renders a view at the fixed scale with locale, time zone, calendar and
     /// colour scheme pinned, so nothing comes from the Mac's settings.
