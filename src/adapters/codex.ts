@@ -1,7 +1,7 @@
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { clampPct, pctInRange, UnavailableError, type Adapter, type QuotaWindow } from "../types.ts";
+import { clampPct, invalidReading, pctInRange, UnavailableError, type Adapter, type QuotaWindow } from "../types.ts";
 
 interface RawWindow {
   used_percent?: unknown;
@@ -65,7 +65,7 @@ export function parseCodex(snapshot: CodexSnapshot, now: Date) {
     const usedPct = raw.used_percent;
     // A negative % is invalid, not 0% used (AC3). Over 100 stays valid: an exceeded limit, shown as 100%.
     if (typeof usedPct !== "number" || !Number.isFinite(usedPct) || usedPct < 0) {
-      throw new UnavailableError("Codex recorded an invalid usage percentage. Use Codex to refresh it.");
+      throw invalidReading("Codex");
     }
     const resetsAt = raw.resets_at ? new Date(raw.resets_at * 1000) : undefined;
     const expired = resetsAt !== undefined && resetsAt <= now;

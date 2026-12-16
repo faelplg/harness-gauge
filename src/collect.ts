@@ -3,7 +3,7 @@ import { codex } from "./adapters/codex.ts";
 import { updateHistoryFile } from "./history.ts";
 import { attachPace, recordReadings } from "./pace.ts";
 import { formatAge } from "./state.ts";
-import { UnavailableError, type Adapter, type CollectOptions, type HarnessId, type HarnessReport } from "./types.ts";
+import { InvalidReadingError, invalidReading, UnavailableError, type Adapter, type CollectOptions, type HarnessId, type HarnessReport } from "./types.ts";
 
 /**
  * The v1 build collects only Claude Code and Codex, in pill order. The Copilot,
@@ -31,7 +31,7 @@ async function run(adapter: Adapter, now: Date, options: CollectOptions): Promis
     if (report.status === "ok" && report.dataAsOf) {
       const ageMs = now.getTime() - report.dataAsOf.getTime();
       if (!Number.isFinite(ageMs)) {
-        throw new UnavailableError(`The recorded ${adapter.name} usage has an invalid timestamp.`);
+        throw invalidReading(adapter.name);
       }
       if (isStale(ageMs)) {
         return { ...base, ...report, status: "stale", staleAge: formatAge(ageMs) };
@@ -42,7 +42,7 @@ async function run(adapter: Adapter, now: Date, options: CollectOptions): Promis
     const message = err instanceof Error ? err.message : String(err);
     return {
       ...base,
-      status: err instanceof UnavailableError ? "unavailable" : "error",
+      status: err instanceof InvalidReadingError ? "invalid" : err instanceof UnavailableError ? "unavailable" : "error",
       windows: [],
       message,
     };

@@ -45,7 +45,12 @@ export interface Pace {
   pending: "lasts" | "runsOut" | null;
 }
 
-export type ReportStatus = "ok" | "stale" | "unavailable" | "error";
+/**
+ * unavailable: nothing to read yet (no usage recorded, no plan limits).
+ * invalid: the source has a reading, but it cannot be used (a bad %, a limit
+ * without a kind, a bad time). The app shows it as an error, never as empty.
+ */
+export type ReportStatus = "ok" | "stale" | "unavailable" | "invalid" | "error";
 
 export interface HarnessReport {
   harness: HarnessId;
@@ -76,6 +81,14 @@ export interface Adapter {
 
 /** Thrown for expected, user-fixable conditions; the message is shown as is. */
 export class UnavailableError extends Error {}
+
+/** Thrown when the source has a reading the collector cannot use; reported as status "invalid". */
+export class InvalidReadingError extends UnavailableError {}
+
+/** The cause the app shows for an invalid reading (design §4.7). */
+export function invalidReading(name: string): InvalidReadingError {
+  return new InvalidReadingError(`${name} sent a reading the app couldn't understand.`);
+}
 
 /** Whether a source's % is a real reading in 0-100, before any clamping. */
 export function pctInRange(n: number): boolean {

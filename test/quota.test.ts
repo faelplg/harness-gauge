@@ -91,7 +91,7 @@ describe("claude", () => {
   test.each([
     ["a string", { percentUsed: "91" }],
     ["missing", {}],
-  ])("reports unavailable when the usage percentage is %s", async (_, usage) => {
+  ])("reports an invalid reading when the usage percentage is %s", async (_, usage) => {
     const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
     try {
       const time = Date.now();
@@ -99,15 +99,17 @@ describe("claude", () => {
         capturedAt: new Date(time - 72 * HOUR_MS),
         rateLimits: [{ kind: "seven_day", resetsAt: new Date(time + 24 * HOUR_MS), ...usage }],
       }));
-      const report = await collectSnapshot(home, "claude");
-      expect(report.status).toBe("unavailable");
-      expect(report.windows).toEqual([]);
+      expect(await collectSnapshot(home, "claude")).toMatchObject({
+        status: "invalid",
+        windows: [],
+        message: "Claude Code sent a reading the app couldn't understand.",
+      });
     } finally {
       await rm(home, { recursive: true, force: true });
     }
   });
 
-  test.each([-1, -0.5])("reports unavailable for a negative usage percentage (%p), never 0%", async (percentUsed) => {
+  test.each([-1, -0.5])("reports an invalid reading for a negative usage percentage (%p), never 0%", async (percentUsed) => {
     const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
     try {
       const time = Date.now();
@@ -119,9 +121,9 @@ describe("claude", () => {
         ],
       }));
       expect(await collectSnapshot(home, "claude")).toMatchObject({
-        status: "unavailable",
+        status: "invalid",
         windows: [],
-        message: "Claude Code recorded an invalid usage percentage. Use Claude Code to refresh it.",
+        message: "Claude Code sent a reading the app couldn't understand.",
       });
     } finally {
       await rm(home, { recursive: true, force: true });
@@ -133,7 +135,7 @@ describe("claude", () => {
     ["empty", { kind: "" }],
     ["only whitespace", { kind: "   " }],
     ["not a string", { kind: 5 }],
-  ])("reports unavailable when a limit's kind is %s, instead of dropping that limit", async (_, kind) => {
+  ])("reports an invalid reading when a limit's kind is %s, instead of dropping that limit", async (_, kind) => {
     const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
     try {
       const time = Date.now();
@@ -143,9 +145,26 @@ describe("claude", () => {
         rateLimits: [{ percentUsed: 40, resetsAt, ...kind }, { kind: "seven_day", percentUsed: 55, resetsAt }],
       }));
       expect(await collectSnapshot(home, "claude")).toMatchObject({
-        status: "unavailable",
+        status: "invalid",
         windows: [],
-        message: "Claude Code recorded a limit without a kind. Use Claude Code to refresh it.",
+        message: "Claude Code saved a limit without saying if it's 5-hour or weekly. Use Claude Code once to refresh it.",
+      });
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  test("reports an invalid reading when the snapshot time cannot be read", async () => {
+    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    try {
+      await Bun.write(snapshotPath(home), JSON.stringify({
+        capturedAt: "not a time",
+        rateLimits: [{ kind: "five_hour", percentUsed: 40 }],
+      }));
+      expect(await collectSnapshot(home, "claude")).toMatchObject({
+        status: "invalid",
+        windows: [],
+        message: "Claude Code sent a reading the app couldn't understand.",
       });
     } finally {
       await rm(home, { recursive: true, force: true });
@@ -193,6 +212,7 @@ describe("claude", () => {
     const write = (rateLimits: unknown[]) =>
       Bun.write(snapshotPath(home), JSON.stringify({ capturedAt: new Date().toISOString(), rateLimits }));
     try {
+      expect(await collect()).toMatchObject({ status: "unavailable" });
       expect((await collect()).message).toStartWith("No Claude Code usage recorded yet");
       await write([]);
       expect((await collect()).message).toContain("only on Pro and Max plans");
@@ -454,20 +474,20 @@ describe("codex", () => {
     ["a string", "84"],
     ["null", null],
     ["missing", undefined],
-  ])("reports unavailable when the usage percentage is %s", async (_, usedPercent) => {
+  ])("reports an invalid reading when the usage percentage is %s", async (_, usedPercent) => {
     const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
     try {
       const path = join(home, ".codex", "sessions", "session.jsonl");
       await Bun.write(path, event(new Date().toISOString(), {
         primary: { used_percent: usedPercent, window_minutes: 300 },
       }) + "\n");
-      expect(await collectSnapshot(home, "codex")).toMatchObject({ status: "unavailable", windows: [] });
+      expect(await collectSnapshot(home, "codex")).toMatchObject({ status: "invalid", windows: [], message: "Codex sent a reading the app couldn't understand." });
     } finally {
       await rm(home, { recursive: true, force: true });
     }
   });
 
-  test.each([-1, -0.5])("reports unavailable for a negative usage percentage (%p), never 0%", async (usedPercent) => {
+  test.each([-1, -0.5])("reports an invalid reading for a negative usage percentage (%p), never 0%", async (usedPercent) => {
     const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
     try {
       const path = join(home, ".codex", "sessions", "session.jsonl");
@@ -476,9 +496,9 @@ describe("codex", () => {
         secondary: { used_percent: 20, window_minutes: 10080 },
       }) + "\n");
       expect(await collectSnapshot(home, "codex")).toMatchObject({
-        status: "unavailable",
+        status: "invalid",
         windows: [],
-        message: "Codex recorded an invalid usage percentage. Use Codex to refresh it.",
+        message: "Codex sent a reading the app couldn't understand.",
       });
     } finally {
       await rm(home, { recursive: true, force: true });
@@ -489,7 +509,7 @@ describe("codex", () => {
     expect(() => parseCodex({
       timestamp: now,
       rateLimits: { primary: { used_percent: Infinity } },
-    }, now)).toThrow("Codex recorded an invalid usage percentage.");
+    }, now)).toThrow("Codex sent a reading the app couldn't understand.");
   });
 
   test("uses the last complete event with rate limits", () => {
