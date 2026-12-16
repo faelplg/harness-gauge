@@ -2,7 +2,7 @@
 // checkout to PNG from fictitious fixtures, with a manifest.json, for one PR head.
 // Local and on demand only: no LLM or harness call, no loop, no schedule.
 // Usage: bun run shots <PR> <SHA> [outDir]
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -21,10 +21,11 @@ export function defaultOutDir(home: string, pr: number, sha: string): string {
 export function parseShotsArgs(args: string[], home: string): ShotsArgs {
   if (args.length < 2 || args.length > 3) throw new Error(usage);
   const [prArg, sha, outArg] = args as [string, string, string | undefined];
+  if (outArg !== undefined && outArg.trim() === "") throw new Error(`outDir must not be empty. ${usage}`);
   if (!/^[1-9]\d*$/.test(prArg)) throw new Error(`PR must be a positive number, got "${prArg}". ${usage}`);
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`SHA must be the full 40-character commit, got "${sha}". ${usage}`);
   const pr = Number(prArg);
-  return { pr, sha, outDir: outArg ? resolve(outArg) : defaultOutDir(home, pr, sha) };
+  return { pr, sha, outDir: outArg !== undefined ? resolve(outArg) : defaultOutDir(home, pr, sha) };
 }
 
 /** The names listed in a manifest, or undefined if it is not one this command writes. */
@@ -64,28 +65,56 @@ export function checkShots(entries: string[], manifest: unknown): string[] {
   return problems;
 }
 
+/** Written before rendering and removed once the folder is complete, so a run that stopped halfway is known as ours. */
+export const inProgressMarker = ".shots-in-progress";
+
+/** A file name the shots write: flat, no folder, never "..". */
+const shotName = /^(panel|menubar)-[a-z0-9-]+\.png$/;
+
+/** The PNGs a manifest of this command lists, or undefined if it is not one (another tool's, or corrupt). */
+export function ownManifestFiles(manifest: unknown): string[] | undefined {
+  const m = manifest as { pr?: unknown; sha?: unknown; fixtureNow?: unknown } | null;
+  if (typeof m?.pr !== "number" || typeof m.sha !== "string" || typeof m.fixtureNow !== "string") return undefined;
+  const files = manifestFiles(manifest);
+  return files?.every((f) => shotName.test(f)) ? files : undefined;
+}
+
 /**
- * Empties a folder from an earlier run so the manifest stays exact. Only
- * manifest.json and the PNGs it lists are removed; anything else in the
- * folder stops the command instead of being deleted.
+ * The files of an earlier run in `dir`, to remove before rendering again;
+ * read-only. A folder that does not exist or is empty has none. Ours are a
+ * manifest.json of this command and the PNGs it lists, or, after a run that
+ * stopped halfway, the in-progress marker and shot PNGs. Anything else, or
+ * anything that is not a regular file, stops the command: it never deletes
+ * what it did not write.
  */
-export async function clearEarlierRun(dir: string): Promise<void> {
-  let entries: string[];
+export async function earlierRun(dir: string): Promise<string[]> {
+  let entries;
   try {
-    entries = await readdir(dir);
-  } catch {
-    return;
+    entries = await readdir(dir, { withFileTypes: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw new Error(`Cannot use ${dir} as the output folder: ${(error as Error).message}`);
   }
-  if (entries.length === 0) return;
-  const manifest = entries.includes("manifest.json")
-    ? manifestFiles(await Bun.file(join(dir, "manifest.json")).json().catch(() => undefined))
+  if (entries.length === 0) return [];
+  const names = entries.map((e) => e.name);
+  const manifest = names.includes("manifest.json")
+    ? ownManifestFiles(await Bun.file(join(dir, "manifest.json")).json().catch(() => undefined))
     : undefined;
-  const owned = new Set(["manifest.json", ...(manifest ?? [])]);
-  const foreign = entries.filter((e) => !owned.has(e));
-  if (!manifest || foreign.length > 0) {
-    throw new Error(`${dir} holds files this command did not write (${(manifest ? foreign : entries).join(", ")}). Pick an empty folder.`);
+  const interrupted = names.includes(inProgressMarker);
+  const owned = (name: string) =>
+    (manifest !== undefined && (name === "manifest.json" || manifest.includes(name)))
+    || (interrupted && (name === inProgressMarker || shotName.test(name)));
+  const foreign = entries.filter((e) => !e.isFile() || !owned(e.name)).map((e) => e.name);
+  if (foreign.length > 0) {
+    throw new Error(`${dir} holds files this command did not write (${foreign.sort().join(", ")}). Pick an empty folder.`);
   }
-  await Promise.all(entries.map((e) => rm(join(dir, e))));
+  return names;
+}
+
+/** Removes the files of an earlier run (see `earlierRun`), or throws without removing anything. */
+export async function clearEarlierRun(dir: string): Promise<void> {
+  const names = await earlierRun(dir);
+  await Promise.all(names.map((n) => rm(join(dir, n))));
 }
 
 async function output(cmd: string[], cwd: string): Promise<string> {
@@ -95,18 +124,24 @@ async function output(cmd: string[], cwd: string): Promise<string> {
   return text.trim();
 }
 
+/** Builds the debug app and returns the path of its binary. */
+async function buildBinary(root: string): Promise<string> {
+  const build = ["swift", "build", "--package-path", join(root, "app")];
+  if ((await Bun.spawn(build, { stdout: "inherit", stderr: "inherit" }).exited) !== 0) throw new Error("swift build failed");
+  return join(await output([...build, "--show-bin-path"], root), "QuotaPill");
+}
+
 /** Renders the shots of this checkout into `outDir` and checks the result. */
-export async function shots({ pr, sha, outDir }: ShotsArgs): Promise<string[]> {
+export async function shots({ pr, sha, outDir }: ShotsArgs, build = buildBinary): Promise<string[]> {
   const root = join(import.meta.dir, "..");
   const head = await output(["git", "rev-parse", "HEAD"], root);
   if (head !== sha) throw new Error(`This checkout is at ${head}, not ${sha}. Check out the PR head first.`);
   if (await output(["git", "status", "--porcelain"], root)) {
     console.warn(`Warning: the working tree has uncommitted changes; the shots show them, not only ${sha}.`);
   }
-
-  const build = ["swift", "build", "--package-path", join(root, "app")];
-  if ((await Bun.spawn(build, { stdout: "inherit", stderr: "inherit" }).exited) !== 0) throw new Error("swift build failed");
-  const binPath = await output([...build, "--show-bin-path"], root);
+  // Refuse a folder that is not ours before the build, so nobody waits for it.
+  await earlierRun(outDir);
+  const binary = await build(root);
 
   const { now, scenarios, notification } = await import("./capture-fixtures.ts");
   const scratch = await mkdtemp(join(tmpdir(), "quota-pill-shots-"));
@@ -114,13 +149,17 @@ export async function shots({ pr, sha, outDir }: ShotsArgs): Promise<string[]> {
     const fixture = join(scratch, "fixture.json");
     await Bun.write(fixture, JSON.stringify({ now, scenarios, notification }));
     await clearEarlierRun(outDir);
+    await mkdir(outDir, { recursive: true });
+    // If the render stops halfway, the marker tells the next run that the PNGs left here are ours.
+    await Bun.write(join(outDir, inProgressMarker), `${pr} ${sha}\n`);
     const render = Bun.spawn(
-      [join(binPath, "QuotaPill"), "--render-shots", outDir, "--fixture", fixture, "--pr", String(pr), "--sha", sha,
+      [binary, "--render-shots", outDir, "--fixture", fixture, "--pr", String(pr), "--sha", sha,
         "-AppleLanguages", "(en)", "-AppleLocale", "en_US"],
       // Pinned so nothing in the output follows the Mac's locale or time zone.
       { env: { ...process.env, TZ: "UTC", LANG: "en_US.UTF-8", LC_ALL: "en_US.UTF-8" }, stdout: "inherit", stderr: "inherit" },
     );
-    if ((await render.exited) !== 0) throw new Error("rendering the shots failed");
+    if ((await render.exited) !== 0) throw new Error(`rendering the shots failed; run the command again to replace ${outDir}`);
+    await rm(join(outDir, inProgressMarker));
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
