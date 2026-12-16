@@ -187,9 +187,10 @@ struct StatusTests {
         let rows = PanelText.rows(status, now: now)
         #expect(rows.map(\.pctText) == ["62%", "44%"])
         #expect(rows.allSatisfy { $0.isOld && $0.glyph == .old })
-        #expect(rows.map(\.reason) == ["last reading 3 days ago · not current", "last reading 3 days ago · not current"])
-        #expect(PanelText.oldNotice(lastReading: stale.dataAsOf, now: now)
-            == "No new reading for 3 days. Numbers below are old, not current.")
+        #expect(rows.map(\.reason) == ["Last reading 3d ago · not current", "Last reading 3d ago · not current"])
+        #expect(rows.map(\.accessibilityValue) == [
+            "old data, 62% used, last reading 3 days ago", "old data, 44% used, last reading 3 days ago",
+        ])
         for theme in Theme.all {
             #expect(theme.tint(.old) == theme.neutral)
             #expect(![GlyphKind.lasts, .runsOut, .reached].map(theme.tint).contains(theme.tint(.old)))
@@ -232,10 +233,10 @@ struct StatusTests {
         #expect(Format.resetsIn(now.addingTimeInterval(130 * 60), now: now) == "resets in 2h 10m")
         let ages: [TimeInterval] = [0, 59, 60, 31 * 60, 3600, 86_400, 3 * 86_400, -60]
         #expect(ages.map { Format.ago(now.addingTimeInterval(-$0), now: now) }
-            == ["just now", "just now", "1 min ago", "31 min ago", "1 h ago", "1 day ago", "3 days ago", "just now"])
-        #expect(PanelText.updated(lastUpdated: now.addingTimeInterval(-31 * 60), isLoading: false, now: now) == "Updated 31 min ago")
-        #expect(PanelText.updated(lastUpdated: nil, isLoading: true, now: now) == "Reading usage…")
-        #expect(PanelText.updated(lastUpdated: now, isLoading: true, now: now) == "Refreshing…")
+            == ["just now", "just now", "1 min ago", "31 min ago", "1h ago", "1d ago", "3d ago", "just now"])
+        #expect(PanelText.checked(lastAttempt: now.addingTimeInterval(-31 * 60), isRefreshing: false, now: now) == "Checked 31 min ago")
+        #expect(PanelText.checked(lastAttempt: nil, isRefreshing: true, now: now) == "Refreshing…")
+        #expect(PanelText.checked(lastAttempt: now, isRefreshing: true, now: now) == "Refreshing…")
     }
 
     @Test func withoutAForecastTheReasonGivesThePlainPercent() throws {
@@ -260,7 +261,7 @@ struct StatusTests {
 
     @Test func theErrorStateNamesTheCauseAndNoDoctorHint() throws {
         let tools = Fixture.tools([try Fixture.report("codex", status: "error", windows: [], minutesAgo: nil, message: "Couldn't read the Codex session log.")])
-        #expect(tools[1].data == .error(cause: "Couldn't read the Codex session log.", lastAttempt: now))
+        #expect(tools[1].data == .error(cause: "Couldn't read the Codex session log.", lastReading: nil))
         #expect(!Bar.accessibilityValue(tools, now: now).contains("doctor"))
     }
 }

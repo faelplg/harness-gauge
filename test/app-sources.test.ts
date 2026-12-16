@@ -75,7 +75,7 @@ describe("type sizes (AC-G19)", () => {
   });
 
   // Primary: title, tool names, row labels, % (>= 13 pt). Secondary: reason and
-  // reset lines, "Updated …", legend, data age and other notes (>= 11 pt).
+  // reset lines, "Checked …", legend, data age and other notes (>= 11 pt).
   test.each([
     ["PanelView.swift", 'Text("Harness Gauge")', "title"],
     ["PanelView.swift", "Text(status.tool.name)", "primary"],
@@ -85,9 +85,9 @@ describe("type sizes (AC-G19)", () => {
     ["PanelView.swift", "Text(title)", "primary"],
     ["BarView.swift", "Text(text)", "bar"],
     ["PanelView.swift", "Text(row.reason)", "secondary"],
-    ["PanelView.swift", "Text(updated)", "secondary"],
-    ["PanelView.swift", "Text(lastReading.map", "secondary"],
-    ["PanelView.swift", "Text(PanelText.oldNotice(", "secondary"],
+    ["PanelView.swift", "Text(checked)", "secondary"],
+    ["PanelView.swift", "Text(age)", "secondary"],
+    ["PanelView.swift", "Text(cause)", "secondary"],
     ["PanelView.swift", "Text(PanelText.weeklyOnlyLine(", "secondary"],
     ["PanelView.swift", "Text(PanelText.emptyBody)", "secondary"],
     ["PanelView.swift", 'Text("Reading usage…")', "secondary"],

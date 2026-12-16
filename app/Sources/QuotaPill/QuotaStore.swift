@@ -4,8 +4,11 @@ import Observation
 @MainActor @Observable
 final class QuotaStore {
     private(set) var reports: [HarnessReport] = []
-    private(set) var lastUpdated: Date?
     private(set) var failure: String?
+    /// When each tool (by harness id) last had a good reading. Kept when a
+    /// refresh fails, so the error can say how old the last reading is, while
+    /// the readings themselves are dropped (AC25).
+    private(set) var lastReadings: [String: Date] = [:]
     /// When the last full refresh finished, whether it worked or not.
     private(set) var lastAttempt: Date?
     private(set) var isLoading = false
@@ -58,11 +61,10 @@ final class QuotaStore {
             }
             do {
                 reports = try await collect(nil, force)
-                lastUpdated = .now
+                remember(reports)
                 failure = nil
             } catch {
                 reports = []
-                lastUpdated = nil
                 failure = error.localizedDescription
             }
         }
@@ -79,6 +81,7 @@ final class QuotaStore {
             do {
                 let collected = try await collect(harness, true)
                 guard revision == fullRefreshRevision else { return }
+                remember(collected)
                 for report in collected {
                     if let index = reports.firstIndex(where: { $0.harness == report.harness }) {
                         reports[index] = report
@@ -94,6 +97,14 @@ final class QuotaStore {
                     dataAsOf: nil, staleAge: nil
                 )
             }
+        }
+    }
+
+    /// Notes when each tool's reading was taken, for readings with numbers.
+    private func remember(_ collected: [HarnessReport]) {
+        for report in collected where report.status == .ok || report.status == .stale {
+            guard let asOf = report.dataAsOf else { continue }
+            lastReadings[report.harness] = asOf
         }
     }
 }

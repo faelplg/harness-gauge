@@ -105,7 +105,7 @@ struct FocusRingRenderTests {
         let focusTrigger: Int
 
         var body: some View {
-            PanelContent(tools: state.tools, updated: nil, now: Fixture.now, theme: theme, focusTrigger: focusTrigger, animated: false)
+            PanelContent(tools: state.tools, lastAttempt: nil, now: Fixture.now, theme: theme, focusTrigger: focusTrigger, animated: false)
                 .environment(\.showsFocusRing, state.showsFocusRing)
                 .fixedSize()
         }

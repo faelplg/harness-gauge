@@ -41,7 +41,7 @@ struct ModelTests {
         #expect(segments.map(\.glyph) == [.empty, .lasts])
     }
 
-    @Test func aMalformedCodexWindowLeavesTheClaudeCodeReadingIntact() throws {
+    @Test func aMalformedCodexWindowMakesCodexUnavailableAndLeavesClaudeCodeIntact() throws {
         let json = #"""
         [
           {"harness": "claude", "name": "Claude Code", "status": "ok", "dataAsOf": "2026-10-10T02:59:00Z",
@@ -51,10 +51,12 @@ struct ModelTests {
                        {"id": "secondary", "label": "Week", "windowMinutes": 10080, "usedPct": "22"}]}
         ]
         """#
-        let reports = try Collector.decoder.decode([HarnessReport].self, from: Data(json.utf8))
+        let reports = try Collector.decode(Data(json.utf8))
         #expect(reports.map(\.harness) == ["claude", "codex"])
-        #expect(reports[1].windows.map(\.id) == ["primary"])
-        #expect(reports[1].windows.first?.windowMinutes == nil)
+        // The bad weekly window is not dropped to show the rest as current: Codex is unavailable.
+        #expect(reports[1].status == .unavailable)
+        #expect(reports[1].windows.isEmpty)
+        #expect(reports[1].message == "Codex sent a reading the app could not read.")
         let now = try Date("2026-10-10T03:00:00Z", strategy: .iso8601)
         let segments = Bar.segments(Status.tools(reports: reports, now: now, lastAttempt: now))
         #expect(segments[0] == BarSegment(tool: .claude, glyph: .lasts, text: "45%"))

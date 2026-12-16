@@ -64,7 +64,13 @@ enum Collector {
             throw CollectorError.failed("Cannot locate the collector. Set QUOTA_PILL_ROOT to the project root.")
         }
         let data = try await run(bun, arguments: arguments(cli: cli, only: harness, force: force))
-        return try decoder.decode([HarnessReport].self, from: data)
+        return try decode(data)
+    }
+
+    /// The collector's reports. A report that cannot be decoded is left out,
+    /// so its tool shows as unavailable and the other tool stays usable (AC3).
+    static func decode(_ data: Data) throws -> [HarnessReport] {
+        try decoder.decode([Lossy<HarnessReport>].self, from: data).compactMap(\.value)
     }
 
     /// Only a full refresh evaluates alerts; a single-harness refresh would

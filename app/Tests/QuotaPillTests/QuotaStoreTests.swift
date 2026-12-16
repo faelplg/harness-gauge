@@ -22,7 +22,6 @@ struct QuotaStoreTests {
         let segments = Bar.segments(Status.tools(reports: store.reports, now: .now, failure: store.failure))
         #expect(segments.map(\.glyph) == [.error, .error])
         #expect(segments.allSatisfy { !($0.text ?? "").contains("%") })
-        #expect(store.lastUpdated == nil)
         #expect(store.lastAttempt != nil)
 
         shouldFail = false

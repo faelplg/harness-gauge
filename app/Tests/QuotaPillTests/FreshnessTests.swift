@@ -1,0 +1,189 @@
+import Foundation
+import Testing
+@testable import QuotaPill
+
+/// Slice 1 of #34, "data that lies": the header reports the last check, each
+/// tool reports the age of its own reading, and old, invalid or failed data is
+/// never shown as a current % (design §4.2, §4.7, AC-G9, AC-G10, AC3, AC25).
+@MainActor
+struct FreshnessTests {
+    private let now = Fixture.now
+
+    private func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
+
+    // MARK: Duration format (§4.7)
+
+    @Test func durationsUseTheSharedAgoFormatAndSpellItOutForVoiceOver() {
+        let cases: [(Double, String, String)] = [
+            (0, "just now", "just now"),
+            (59.0 / 60, "just now", "just now"),
+            (1, "1 min ago", "1 minute ago"),
+            (4, "4 min ago", "4 minutes ago"),
+            (59, "59 min ago", "59 minutes ago"),
+            (60, "1h ago", "1 hour ago"),
+            (2 * 60 + 59, "2h ago", "2 hours ago"),
+            (23 * 60 + 59, "23h ago", "23 hours ago"),
+            (24 * 60, "1d ago", "1 day ago"),
+            (3 * 24 * 60 + 5 * 60, "3d ago", "3 days ago"),
+        ]
+        for (minutes, text, spoken) in cases {
+            #expect(Format.ago(ago(minutes), now: now) == text)
+            #expect(Format.ago(ago(minutes), now: now, spoken: true) == spoken)
+        }
+    }
+
+    // MARK: Gap a: the header reports the last attempt, never the data age
+
+    @Test func theHeaderSaysRefreshingWhileReadingAndThenWhenItLastChecked() {
+        #expect(PanelText.checked(lastAttempt: nil, isRefreshing: true, now: now) == "Refreshing…")
+        #expect(PanelText.checked(lastAttempt: ago(10), isRefreshing: true, now: now) == "Refreshing…")
+        #expect(PanelText.checked(lastAttempt: nil, isRefreshing: false, now: now) == nil)
+        #expect(PanelText.checked(lastAttempt: ago(0), isRefreshing: false, now: now) == "Checked just now")
+        #expect(PanelText.checked(lastAttempt: ago(4), isRefreshing: false, now: now) == "Checked 4 min ago")
+        #expect(PanelText.checked(lastAttempt: ago(125), isRefreshing: false, now: now) == "Checked 2h ago")
+        #expect(PanelText.checked(lastAttempt: ago(4), isRefreshing: false, now: now, spoken: true) == "Checked 4 minutes ago")
+    }
+
+    @Test func aFailedRefreshStillCountsAsACheck() async {
+        let store = QuotaStore { _, _ in throw CollectorError.failed("Collector failed") }
+        await store.refresh()?.value
+        let attempt = try! #require(store.lastAttempt)
+        #expect(PanelText.checked(lastAttempt: attempt, isRefreshing: store.isLoading, now: attempt) == "Checked just now")
+    }
+
+    // MARK: Gap b: the data age under each tool name
+
+    @Test func aFreshReadingSaysWhenItWasUpdated() throws {
+        for (minutes, line) in [(0.0, "Updated just now"), (12, "Updated 12 min ago"), (30, "Updated 30 min ago")] {
+            let status = Fixture.tools([try Fixture.report(minutesAgo: minutes)])[0]
+            guard case .current = status.data else {
+                Issue.record("\(minutes) min should be current, got \(status.data)")
+                continue
+            }
+            #expect(PanelText.dataAge(status, now: now) == line)
+            #expect(PanelText.dataAgeGlyph(status) == nil)
+        }
+        let status = Fixture.tools([try Fixture.report(minutesAgo: 12)])[0]
+        #expect(PanelText.dataAge(status, now: now, spoken: true) == "Updated 12 minutes ago")
+    }
+
+    @Test func anOldReadingSaysHowOldItIsWithTheOldDataGlyphAndAHatchedMeter() throws {
+        let cases: [(Double, String, String)] = [
+            (31, "Last reading 31 min ago · numbers are old", "Last reading 31 minutes ago, numbers are old"),
+            (3 * 24 * 60, "Last reading 3d ago · numbers are old", "Last reading 3 days ago, numbers are old"),
+        ]
+        for (minutes, line, spoken) in cases {
+            let status = Fixture.tools([try Fixture.report(minutesAgo: minutes)])[0]
+            #expect(PanelText.dataAge(status, now: now) == line)
+            #expect(PanelText.dataAge(status, now: now, spoken: true) == spoken)
+            #expect(PanelText.dataAgeGlyph(status) == .old)
+            let rows = PanelText.rows(status, now: now)
+            #expect(!rows.isEmpty && rows.allSatisfy { $0.isOld && $0.glyph == .old })
+        }
+    }
+
+    @Test func anErrorSaysItCouldNotReadAndHowOldTheLastReadingIs() throws {
+        let failed = try Fixture.report(status: "error", windows: [], minutesAgo: nil, message: "Boom")
+        let withReading = Status.tools(reports: [failed], now: now, lastAttempt: now, lastReadings: ["claude": ago(2 * 60)])[0]
+        #expect(PanelText.dataAge(withReading, now: now) == "Couldn't read usage · last reading 2h ago")
+        #expect(PanelText.dataAge(withReading, now: now, spoken: true) == "Couldn't read usage, last reading 2 hours ago")
+        #expect(PanelText.dataAgeGlyph(withReading) == .error)
+        let never = Status.tools(reports: [failed], now: now, lastAttempt: now)[0]
+        #expect(PanelText.dataAge(never, now: now) == "Couldn't read usage · no reading yet")
+    }
+
+    @Test func loadingAndNothingFoundHaveNoDataAge() throws {
+        let loading = Status.tools(reports: [], now: now)[0]
+        let missing = Fixture.tools([try Fixture.report(status: "unavailable", windows: [], minutesAgo: nil)])[0]
+        #expect(PanelText.dataAge(loading, now: now) == nil)
+        #expect(PanelText.dataAge(missing, now: now) == nil)
+    }
+
+    // MARK: Gap c: the menu bar never shows an old, failed or invalid %
+
+    @Test func oldAndFailedDataShowTheirGlyphAndADashInANeutralColour() throws {
+        let old = try Fixture.report(windows: [Fixture.fiveHour(91)], minutesAgo: 3 * 24 * 60)
+        let failed = try Fixture.report("codex", status: "error", windows: [], minutesAgo: nil, message: "Boom")
+        let segments = Bar.segments(Fixture.tools([old, failed]))
+        #expect(segments == [
+            BarSegment(tool: .claude, glyph: .old, text: "–"),
+            BarSegment(tool: .codex, glyph: .error, text: "–"),
+        ])
+        for theme in Theme.all {
+            for segment in segments {
+                #expect(theme.tint(segment.glyph) == theme.neutral)
+            }
+        }
+    }
+
+    @Test func anInvalidValueShowsAsUnavailableNeverAsZeroPercent() throws {
+        // As the collector reports it (AC23).
+        let invalid = try Fixture.report(
+            status: "unavailable", windows: [], minutesAgo: nil,
+            message: "Claude Code recorded an invalid usage percentage. Use Claude Code to refresh it."
+        )
+        // As a malformed window would reach the app.
+        let malformed = try Fixture.report(windows: [Fixture.window("five_hour", minutes: 300, pct: nil)
+            .merging(["usedPct": "91"]) { $1 }])
+        for report in [invalid, malformed] {
+            let tools = Fixture.tools([report, try Fixture.report("codex")])
+            let segment = Bar.segments(tools)[0]
+            #expect(segment == BarSegment(tool: .claude, glyph: .empty, text: "–"))
+            #expect(!Bar.accessibilityValue(tools, now: now).contains("Claude Code, 5-hour limit, 0%"))
+            #expect(PanelText.rows(tools[0], now: now).isEmpty)
+        }
+    }
+
+    // MARK: Gap d: a failed collector run after readings were shown (AC25)
+
+    @Test func aFailedRunAfterReadingsDropsTheNumbersAndKeepsOnlyTheirAge() async throws {
+        let claude = try Fixture.report(minutesAgo: 1)
+        let codex = try Fixture.report("codex", minutesAgo: 2)
+        var shouldFail = false
+        let store = QuotaStore { _, _ in
+            if shouldFail { throw CollectorError.failed("The collector exited with code 1.") }
+            return [claude, codex]
+        }
+        await store.refresh()?.value
+        let shown = Status.tools(
+            reports: store.reports, now: now, failure: store.failure,
+            lastAttempt: store.lastAttempt, lastReadings: store.lastReadings
+        )
+        #expect(Bar.segments(shown).map(\.text) == ["45%", "45%"])
+
+        shouldFail = true
+        await store.refresh()?.value
+        let later = now.addingTimeInterval(2 * 3600)
+        let tools = Status.tools(
+            reports: store.reports, now: later, failure: store.failure,
+            lastAttempt: store.lastAttempt, lastReadings: store.lastReadings
+        )
+        #expect(Bar.segments(tools) == [
+            BarSegment(tool: .claude, glyph: .error, text: "–"),
+            BarSegment(tool: .codex, glyph: .error, text: "–"),
+        ])
+        #expect(tools.allSatisfy { PanelText.rows($0, now: later).isEmpty })
+        #expect(tools.map { PanelText.dataAge($0, now: later) } == [
+            "Couldn't read usage · last reading 2h ago", "Couldn't read usage · last reading 2h ago",
+        ])
+        let value = Bar.accessibilityValue(tools, now: later)
+        #expect(!value.contains("%"))
+        #expect(value == "Claude Code, couldn't read usage, last reading 2 hours ago. Codex, couldn't read usage, last reading 2 hours ago")
+    }
+
+    @Test func aSourceErrorAfterReadingsKeepsOnlyTheAgeOfTheLastReading() async throws {
+        let good = try Fixture.report(minutesAgo: 1)
+        let failed = try Fixture.report(status: "error", windows: [], minutesAgo: nil, message: "Query timed out.")
+        var fail = false
+        let store = QuotaStore { _, _ in [fail ? failed : good] }
+        await store.refresh()?.value
+        fail = true
+        await store.refresh()?.value
+        let status = Status.tools(
+            reports: store.reports, now: now, failure: store.failure,
+            lastAttempt: store.lastAttempt, lastReadings: store.lastReadings
+        )[0]
+        #expect(status.data == .error(cause: "Query timed out.", lastReading: good.dataAsOf))
+        #expect(Bar.segments([status])[0] == BarSegment(tool: .claude, glyph: .error, text: "–"))
+    }
+}

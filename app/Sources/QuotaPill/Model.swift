@@ -43,7 +43,7 @@ extension QuotaWindow {
 }
 
 /// Decodes an element, or nil when it is malformed, so one bad element does not reject its array.
-private struct Lossy<Element: Decodable>: Decodable {
+struct Lossy<Element: Decodable>: Decodable {
     let value: Element?
 
     init(from decoder: Decoder) throws {
@@ -75,23 +75,28 @@ extension HarnessReport {
         case harness, name, status, plan, windows, message, dataAsOf, staleAge
     }
 
-    /// A malformed window is skipped instead of failing the report, and with it
-    /// the whole collector run.
+    /// A malformed window makes the report unavailable instead of failing the
+    /// whole collector run. It is not skipped: without it the tool could show
+    /// the wrong limit, or a weekly-only account, as current (AC3).
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         harness = try c.decode(String.self, forKey: .harness)
         name = try c.decode(String.self, forKey: .name)
-        status = try c.decode(ReportStatus.self, forKey: .status)
+        let decoded = (try? c.decodeIfPresent([Lossy<QuotaWindow>].self, forKey: .windows)) ?? []
+        let malformed = decoded.contains { $0.value == nil }
+        status = malformed ? .unavailable : try c.decode(ReportStatus.self, forKey: .status)
         plan = try? c.decodeIfPresent(String.self, forKey: .plan)
-        windows = (try c.decodeIfPresent([Lossy<QuotaWindow>].self, forKey: .windows) ?? []).compactMap(\.value)
-        message = try? c.decodeIfPresent(String.self, forKey: .message)
+        windows = malformed ? [] : decoded.compactMap(\.value)
+        message = malformed
+            ? "\(name) sent a reading the app could not read."
+            : try? c.decodeIfPresent(String.self, forKey: .message)
         dataAsOf = try? c.decodeIfPresent(Date.self, forKey: .dataAsOf)
         staleAge = try? c.decodeIfPresent(String.self, forKey: .staleAge)
     }
 }
 
 /// Every time and percentage the app shows. Each duration is written with its
-/// meaning ("resets in …", "… ago", "for …"), never bare (AC-G8).
+/// meaning ("resets in …", "… ago"), never bare (AC-G8).
 enum Format {
     /// Whole percent, capped at 100 and rounded down, so the number never shows
     /// a state it has not reached and never reads above 100%.
@@ -135,18 +140,19 @@ enum Format {
         "resets in \(spokenDuration(minutes: minutes(from: now, to: date)))"
     }
 
-    /// A length of past time: "31 min", "2 h", "1 day", "3 days".
-    static func span(minutes: Int) -> String {
-        if minutes < 60 { return "\(minutes) min" }
-        let hours = minutes / 60
-        if hours < 24 { return "\(hours) h" }
-        let days = hours / 24
-        return days == 1 ? "1 day" : "\(days) days"
-    }
-
-    /// "just now", "31 min ago", "2 h ago", "3 days ago".
-    static func ago(_ date: Date, now: Date) -> String {
+    /// How long ago, as the panel writes it (design §4.7): "just now" under
+    /// 1 min, "4 min ago" under 1 h, "2h ago" under 24 h (whole hours), then
+    /// "3d ago". VoiceOver gets the same with the words spelled out:
+    /// "4 minutes ago", "2 hours ago", "3 days ago".
+    static func ago(_ date: Date, now: Date, spoken: Bool = false) -> String {
         let minutes = minutes(from: date, to: now)
-        return minutes < 1 ? "just now" : "\(span(minutes: minutes)) ago"
+        if minutes < 1 { return "just now" }
+        func unit(_ count: Int, _ short: String, _ word: String) -> String {
+            spoken ? "\(count) \(word)\(count == 1 ? "" : "s") ago" : "\(count)\(short) ago"
+        }
+        if minutes < 60 { return unit(minutes, " min", "minute") }
+        let hours = minutes / 60
+        if hours < 24 { return unit(hours, "h", "hour") }
+        return unit(hours / 24, "d", "day")
     }
 }
