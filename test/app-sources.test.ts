@@ -200,3 +200,25 @@ describe("VoiceOver bindings (AC-G15, CDO: attention never without its reason)",
     expect(apply).toContain("button.setAccessibilityValue(Bar.accessibilityValue(tools, now: now))");
   });
 });
+
+describe("freshness wiring (#34 slice 1, design §4.7)", () => {
+  // The texts are checked in FreshnessTests.swift through Status and
+  // PanelText; these pin that the live views pass them what they need.
+  test("the live panel and the menu bar item get each tool's last reading time from the store", async () => {
+    const panel = await Bun.file(join(sources, "PanelView.swift")).text();
+    const live = structBody(panel, "PanelView");
+    expect(live).toMatch(/Status\.tools\([\s\S]*?lastReadings: store\.lastReadings[\s\S]*?\)/);
+    expect(live).toContain("lastAttempt: store.lastAttempt,");
+    const item = await Bun.file(join(sources, "StatusItem.swift")).text();
+    const render = item.slice(item.indexOf("func render()"), item.indexOf("func show("));
+    expect(render).toMatch(/Status\.tools\([\s\S]*?lastReadings: store\.lastReadings[\s\S]*?\)/);
+  });
+
+  test("VoiceOver hears the header and the data-age line with the durations spelled out", async () => {
+    const panel = await Bun.file(join(sources, "PanelView.swift")).text();
+    const header = panel.slice(panel.indexOf("private var header: some View"), panel.indexOf("private var divider"));
+    expect(header).toMatch(/Text\(checked\)[\s\S]*?\.accessibilityLabel\(\s*PanelText\.checked\([^)]*spoken: true\)/);
+    const section = structBody(panel, "ToolSection");
+    expect(section).toMatch(/\.accessibilityLabel\(\s*\[status\.tool\.name, PanelText\.dataAge\(status, now: now, spoken: true\)\]/);
+  });
+});
