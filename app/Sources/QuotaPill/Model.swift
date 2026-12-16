@@ -61,6 +61,8 @@ struct HarnessReport: Decodable, Identifiable, Equatable {
     let message: String?
     let dataAsOf: Date?
     let staleAge: String?
+    /// Set by the collector on an error report when the source did not answer in time.
+    let timedOut: Bool
 
     var id: String { harness }
 
@@ -73,7 +75,7 @@ struct HarnessReport: Decodable, Identifiable, Equatable {
 
 extension HarnessReport {
     private enum CodingKeys: String, CodingKey {
-        case harness, name, status, plan, windows, message, dataAsOf, staleAge
+        case harness, name, status, plan, windows, message, dataAsOf, staleAge, timedOut
     }
 
     /// A malformed window makes the report invalid instead of failing the
@@ -101,11 +103,15 @@ extension HarnessReport {
         plan = try? c.decodeIfPresent(String.self, forKey: .plan)
         windows = valid ?? []
         message = malformed
-            ? "\(name) sent a reading the app couldn't understand."
+            ? Self.invalidReading
             : try? c.decodeIfPresent(String.self, forKey: .message)
         dataAsOf = try? c.decodeIfPresent(Date.self, forKey: .dataAsOf)
         staleAge = try? c.decodeIfPresent(String.self, forKey: .staleAge)
+        timedOut = (try? c.decodeIfPresent(Bool.self, forKey: .timedOut)) == true
     }
+
+    /// The cause shown for an invalid reading, under the tool's name (design §4.7).
+    static let invalidReading = "The last reading couldn't be understood."
 
     /// A 5-hour or weekly window needs a real %: present, finite and not
     /// negative. Shown clamped, a negative or missing % would read as a current

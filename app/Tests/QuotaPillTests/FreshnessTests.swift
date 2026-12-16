@@ -119,7 +119,7 @@ struct FreshnessTests {
     @Test func anInvalidValueIsTheErrorStateNeverZeroPercentOrEmpty() throws {
         // As the collector reports it (AC23).
         let invalid = try Fixture.report(
-            status: "invalid", windows: [], minutesAgo: nil, message: "Claude Code sent a reading the app couldn't understand."
+            status: "invalid", windows: [], minutesAgo: nil, message: "The last reading couldn't be understood."
         )
         // As a malformed window would reach the app.
         let malformed = try Fixture.report(windows: [Fixture.window("five_hour", minutes: 300, pct: nil)
@@ -128,7 +128,7 @@ struct FreshnessTests {
             let tools = Fixture.tools([report, try Fixture.report("codex")])
             let segment = Bar.segments(tools)[0]
             #expect(segment == BarSegment(tool: .claude, glyph: .error, text: "–"))
-            #expect(tools[0].data == .error(cause: "Claude Code sent a reading the app couldn't understand.", lastReading: nil))
+            #expect(tools[0].data == .error(cause: "The last reading couldn't be understood.", lastReading: nil))
             #expect(PanelText.dataAge(tools[0], now: now) == "Couldn't read usage · no reading yet")
             #expect(Bar.accessibilityValue(tools, now: now).hasPrefix("Claude Code, couldn't read usage, no reading yet. Codex, "))
             #expect(!Bar.accessibilityValue(tools, now: now).contains("0%"))
@@ -185,7 +185,7 @@ struct FreshnessTests {
             reports: store.reports, now: now, failure: store.failure,
             lastAttempt: store.lastAttempt, lastReadings: store.lastReadings
         )[0]
-        #expect(status.data == .error(cause: nil, lastReading: good.dataAsOf))
+        #expect(status.data == .error(cause: "Something went wrong while reading. Try Refresh.", lastReading: good.dataAsOf))
         #expect(Bar.segments([status])[0] == BarSegment(tool: .claude, glyph: .error, text: "–"))
     }
 
@@ -249,7 +249,7 @@ struct FreshnessTests {
     }
 
     @Test func aClaudeCodeLimitWithoutAKindIsAnErrorWithItsOwnCause() throws {
-        let cause = "Claude Code saved a limit without saying if it's 5-hour or weekly. Use Claude Code once to refresh it."
+        let cause = "The last limit saved doesn't say if it's 5-hour or weekly. Use Claude Code once to refresh it."
         let invalid = try Fixture.report(status: "invalid", windows: [], minutesAgo: nil, message: cause)
         let tools = Status.tools(reports: [invalid], now: now, lastAttempt: now, lastReadings: ["claude": ago(2 * 60)])
         #expect(tools[0].data == .error(cause: cause, lastReading: ago(2 * 60)))
@@ -273,7 +273,8 @@ struct FreshnessTests {
 
     @Test func noDataStateShowsTheWordCollector() throws {
         let failures = ["The app could not read the collector output.", "The collector exited with code 1.",
-                        "Cannot locate the collector. Set QUOTA_PILL_ROOT to the project root."]
+                        "Cannot locate the collector. Set QUOTA_PILL_ROOT to the project root.",
+                        "bun not found. Install it with: brew install bun"]
         var texts: [String] = []
         for failure in failures {
             let tools = Status.tools(reports: [], now: now, failure: failure, lastAttempt: now, lastReadings: ["claude": ago(5)])
@@ -289,7 +290,40 @@ struct FreshnessTests {
         for text in texts {
             #expect(!text.localizedCaseInsensitiveContains("collector"), "\(text)")
             #expect(!text.contains("could not"), "\(text)")
+            #expect(!text.contains("bun"), "\(text)")
         }
+    }
+
+    // MARK: Round 5: plain causes for a source error, setup problems in the log
+
+    @Test func aSourceThatTimedOutSaysTheCheckTookTooLong() throws {
+        let slow = try Fixture.report("codex", status: "error", windows: [], minutesAgo: nil, message: "Query timed out.", timedOut: true)
+        let tools = Status.tools(reports: [try Fixture.report(), slow], now: now, failure: nil, lastAttempt: now, lastReadings: ["codex": ago(2 * 60)])
+        #expect(tools[1].data == .error(cause: "The check took too long. Try Refresh.", lastReading: ago(2 * 60)))
+        #expect(PanelText.dataAge(tools[1], now: now) == "Couldn't read usage · last reading 2h ago")
+        // Claude Code is untouched.
+        #expect(tools[0].data == .current(Status.limits(of: try Fixture.report()), lastReading: ago(1)))
+    }
+
+    @Test func anyOtherSourceErrorSaysSomethingWentWrong() throws {
+        // Only the collector's mark makes it a timeout: the same words without it are any other error.
+        for message in ["Query timed out.", "Unexpected token", nil] {
+            let failed = try Fixture.report("codex", status: "error", windows: [], minutesAgo: nil, message: message)
+            #expect(Fixture.tools([failed])[1].data == .error(cause: "Something went wrong while reading. Try Refresh.", lastReading: nil))
+        }
+    }
+
+    @Test func bunMissingGoesOnlyToTheLog() async throws {
+        var logged: [String] = []
+        let store = QuotaStore(collect: { _ in throw CollectorError.bunNotFound }, log: { logged.append($0) })
+        await store.refresh()?.value
+        #expect(logged == ["Harness Gauge: usage check failed: bun not found. Install it with: brew install bun"])
+        let tools = Status.tools(
+            reports: store.reports, now: now, failure: store.failure, lastAttempt: store.lastAttempt, lastReadings: store.lastReadings
+        )
+        #expect(tools.map(\.data) == [.error(cause: nil, lastReading: nil), .error(cause: nil, lastReading: nil)])
+        #expect(PanelText.checked(lastAttempt: now, isRefreshing: false, checkFailed: store.failure != nil, now: now)
+            == "Couldn't check usage. Try Refresh.")
     }
 
     @Test func aToolWithNothingRecordedIsNotFoundNotAnError() throws {

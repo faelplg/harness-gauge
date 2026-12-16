@@ -40,7 +40,7 @@ enum Fixture {
 
     static func report(
         _ harness: String = "claude", status: String = "ok", windows: [[String: Any]] = [fiveHour(45), weekly(52)],
-        minutesAgo: Double? = 1, message: String? = nil
+        minutesAgo: Double? = 1, message: String? = nil, timedOut: Bool = false
     ) throws -> HarnessReport {
         var fields: [String: Any] = [
             "harness": harness, "name": harness == "codex" ? "Codex" : "Claude Code",
@@ -48,6 +48,7 @@ enum Fixture {
         ]
         if let minutesAgo { fields["dataAsOf"] = now.addingTimeInterval(-minutesAgo * 60).timeIntervalSinceReferenceDate }
         if let message { fields["message"] = message }
+        if timedOut { fields["timedOut"] = true }
         return try JSONDecoder().decode(HarnessReport.self, from: JSONSerialization.data(withJSONObject: fields))
     }
 
@@ -259,10 +260,10 @@ struct StatusTests {
         #expect(Bar.accessibilityValue(tools, now: now).hasPrefix("Claude Code, 5-hour limit, 45% used, lasts until reset, reset time unknown"))
     }
 
-    @Test func aCollectorErrorShowsNoInternalCauseAndNoDoctorHint() throws {
-        // The collector's own error text ("Query timed out.", an exception) is not plain words: no cause line.
-        let tools = Fixture.tools([try Fixture.report("codex", status: "error", windows: [], minutesAgo: nil, message: "Query timed out.")])
-        #expect(tools[1].data == .error(cause: nil, lastReading: nil))
+    @Test func aSourceErrorShowsAPlainCauseNotItsOwnTextAndNoDoctorHint() throws {
+        // The source's own error text (an exception) is not plain words: the generic cause shows instead.
+        let tools = Fixture.tools([try Fixture.report("codex", status: "error", windows: [], minutesAgo: nil, message: "EACCES: permission denied")])
+        #expect(tools[1].data == .error(cause: "Something went wrong while reading. Try Refresh.", lastReading: nil))
         #expect(!Bar.accessibilityValue(tools, now: now).contains("doctor"))
     }
 }

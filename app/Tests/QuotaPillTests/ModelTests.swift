@@ -56,7 +56,7 @@ struct ModelTests {
         // The bad weekly window is not dropped to show the rest as current: Codex is invalid.
         #expect(reports[1].status == .invalid)
         #expect(reports[1].windows.isEmpty)
-        #expect(reports[1].message == "Codex sent a reading the app couldn't understand.")
+        #expect(reports[1].message == "The last reading couldn't be understood.")
         let now = try Date("2026-10-10T03:00:00Z", strategy: .iso8601)
         let segments = Bar.segments(Status.tools(reports: reports, now: now, lastAttempt: now))
         #expect(segments[0] == BarSegment(tool: .claude, glyph: .lasts, text: "45%"))

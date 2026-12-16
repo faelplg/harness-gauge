@@ -36,7 +36,7 @@ struct QuotaStoreTests {
         """#.utf8))
         let invalid = try JSONDecoder().decode(HarnessReport.self, from: Data(#"""
         {"harness": "claude", "name": "Claude Code", "status": "invalid", "windows": [],
-         "message": "Claude Code sent a reading the app couldn't understand."}
+         "message": "The last reading couldn't be understood."}
         """#.utf8))
         var logged: [String] = []
         let store = QuotaStore(collect: { _ in [invalid, failed] }, log: { logged.append($0) })

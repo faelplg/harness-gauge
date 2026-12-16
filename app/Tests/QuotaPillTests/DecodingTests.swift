@@ -23,7 +23,7 @@ struct DecodingTests {
         let reports = try Collector.decode(Data(json.utf8))
         let tools = Status.tools(reports: reports, now: now, lastAttempt: now)
         // Claude Code is not shown as a weekly-only account with a current 55%.
-        guard case .error(cause: "Claude Code sent a reading the app couldn't understand.", lastReading: nil) = tools[0].data else {
+        guard case .error(cause: "The last reading couldn't be understood.", lastReading: nil) = tools[0].data else {
             Issue.record("Claude Code should be an error, got \(tools[0].data)")
             return
         }
@@ -70,7 +70,7 @@ struct DecodingTests {
         ]
         """)
         // Not a weekly-only account with a current 55%.
-        #expect(tools[0].data == .error(cause: "Claude Code sent a reading the app couldn't understand.", lastReading: nil))
+        #expect(tools[0].data == .error(cause: "The last reading couldn't be understood.", lastReading: nil))
         #expect(Bar.segments(tools) == [
             BarSegment(tool: .claude, glyph: .error, text: "–"),
             BarSegment(tool: .codex, glyph: .lasts, text: "42%"),
@@ -123,7 +123,7 @@ struct DecodingTests {
         let tools = try decode("""
         [{"harness": "claude", "name": "Claude Code", "status": "ok", "dataAsOf": "2026-10-10T02:59:00Z", \(windows)}]
         """)
-        #expect(tools[0].data == .error(cause: "Claude Code sent a reading the app couldn't understand.", lastReading: nil))
+        #expect(tools[0].data == .error(cause: "The last reading couldn't be understood.", lastReading: nil))
     }
 
     @Test func collectorOutputWhereNoReportDecodesIsAFailureNotEmpty() async throws {
@@ -147,7 +147,7 @@ struct DecodingTests {
         \(codexOK)
         ]
         """)
-        #expect(tools[0].data == .error(cause: "Claude Code sent a reading the app couldn't understand.", lastReading: nil))
+        #expect(tools[0].data == .error(cause: "The last reading couldn't be understood.", lastReading: nil))
         #expect(Bar.segments(tools) == [
             BarSegment(tool: .claude, glyph: .error, text: "–"),
             BarSegment(tool: .codex, glyph: .lasts, text: "42%"),

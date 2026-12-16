@@ -238,11 +238,10 @@ enum Status {
         }
         switch report.status {
         case .error:
-            return .error(cause: nil, lastReading: lastReading)
+            // The source's own text is not plain words: it goes to the log (QuotaStore).
+            return .error(cause: report.timedOut ? PanelText.timedOutCause : PanelText.sourceErrorCause, lastReading: lastReading)
         case .invalid:
-            return .error(
-                cause: report.message ?? "\(tool.name) sent a reading the app couldn't understand.", lastReading: lastReading
-            )
+            return .error(cause: report.message ?? HarnessReport.invalidReading, lastReading: lastReading)
         case .unavailable:
             return .notFound(message: report.message)
         case .ok, .stale:
@@ -390,6 +389,9 @@ enum PanelText {
     }
 
     static let checkFailedLine = "Couldn't check usage. Try Refresh."
+    /// Cause lines for a source that failed (design §4.7); its own text goes to the log.
+    static let timedOutCause = "The check took too long. Try Refresh."
+    static let sourceErrorCause = "Something went wrong while reading. Try Refresh."
 
     /// The line under a tool's name (design §4.7): the age of its last good
     /// reading. "Updated 12 min ago" (fresh), "Last reading 3d ago · numbers
