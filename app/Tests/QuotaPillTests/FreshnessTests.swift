@@ -45,7 +45,7 @@ struct FreshnessTests {
     }
 
     @Test func aFailedRefreshStillCountsAsACheck() async {
-        let store = QuotaStore { _, _ in throw CollectorError.failed("Collector failed") }
+        let store = QuotaStore { _ in throw CollectorError.failed("Collector failed") }
         await store.refresh()?.value
         let attempt = try! #require(store.lastAttempt)
         #expect(PanelText.checked(lastAttempt: attempt, isRefreshing: store.isLoading, now: attempt) == "Checked just now")
@@ -140,7 +140,7 @@ struct FreshnessTests {
         let claude = try Fixture.report(minutesAgo: 1)
         let codex = try Fixture.report("codex", minutesAgo: 2)
         var shouldFail = false
-        let store = QuotaStore { _, _ in
+        let store = QuotaStore { _ in
             if shouldFail { throw CollectorError.failed("The collector exited with code 1.") }
             return [claude, codex]
         }
@@ -175,7 +175,7 @@ struct FreshnessTests {
         let good = try Fixture.report(minutesAgo: 1)
         let failed = try Fixture.report(status: "error", windows: [], minutesAgo: nil, message: "Query timed out.")
         var fail = false
-        let store = QuotaStore { _, _ in [fail ? failed : good] }
+        let store = QuotaStore { _ in [fail ? failed : good] }
         await store.refresh()?.value
         fail = true
         await store.refresh()?.value

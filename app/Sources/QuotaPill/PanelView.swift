@@ -49,7 +49,7 @@ struct PanelView: View {
                 lastAttempt: store.lastAttempt,
                 now: context.date,
                 theme: model.theme,
-                isRefreshing: store.isLoading || !store.refreshing.isEmpty,
+                isRefreshing: store.isLoading,
                 focusTrigger: model.openCount,
                 onRefresh: { store.refresh(force: true) }
             )

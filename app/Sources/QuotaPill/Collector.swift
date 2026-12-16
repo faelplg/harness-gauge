@@ -49,10 +49,9 @@ enum Collector {
         throw CollectorError.failed("Cannot locate the collector. Set QUOTA_PILL_ROOT to the project root.")
     }
 
-    /// - Parameters:
-    ///   - only: Restricts the run to one harness.
-    ///   - force: Marks a manual refresh. Current adapters read the same sources either way.
-    static func collect(only harness: String? = nil, force: Bool = false) async throws -> [HarnessReport] {
+    /// Runs the full collector, which also evaluates alerts.
+    /// - Parameter force: Marks a manual refresh. Current adapters read the same sources either way.
+    static func collect(force: Bool = false) async throws -> [HarnessReport] {
         let root = try projectRoot()
         let bunCandidates = [root.appendingPathComponent("libexec/bun")]
             + searchPath.map { URL(fileURLWithPath: $0).appendingPathComponent("bun") }
@@ -63,7 +62,7 @@ enum Collector {
         guard FileManager.default.fileExists(atPath: cli) else {
             throw CollectorError.failed("Cannot locate the collector. Set QUOTA_PILL_ROOT to the project root.")
         }
-        let data = try await run(bun, arguments: arguments(cli: cli, only: harness, force: force))
+        let data = try await run(bun, arguments: arguments(cli: cli, force: force))
         return try decode(data)
     }
 
@@ -73,13 +72,8 @@ enum Collector {
         try decoder.decode([Lossy<HarnessReport>].self, from: data).compactMap(\.value)
     }
 
-    /// Only a full refresh evaluates alerts; a single-harness refresh would
-    /// otherwise race it over the alert state.
-    static func arguments(cli: String, only harness: String?, force: Bool) -> [String] {
-        var arguments = [cli]
-        if let harness { arguments += ["--only", harness, "--no-alerts"] }
-        if force { arguments.append("--force") }
-        return arguments
+    static func arguments(cli: String, force: Bool) -> [String] {
+        force ? [cli, "--force"] : [cli]
     }
 
     static let decoder: JSONDecoder = {

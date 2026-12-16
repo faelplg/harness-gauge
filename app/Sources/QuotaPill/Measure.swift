@@ -25,7 +25,7 @@ final class Measure: NSObject, NSApplicationDelegate {
             exit(2)
         }
         // A store that is never started, so nothing is collected.
-        let controller = StatusItemController(store: QuotaStore { _, _ in [] })
+        let controller = StatusItemController(store: QuotaStore { _ in [] })
         controller.frozen = true
         self.controller = controller
 
