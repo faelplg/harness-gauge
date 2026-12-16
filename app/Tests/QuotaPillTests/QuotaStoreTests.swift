@@ -17,10 +17,11 @@ struct QuotaStoreTests {
 
         shouldFail = true
         await store.refresh()?.value
+        // This reading has no 5-hour or weekly limit, so it is not a good reading to keep.
         #expect(store.reports.isEmpty)
         #expect(store.failure == "Collector failed")
         let segments = Bar.segments(Status.tools(reports: store.reports, now: .now, failure: store.failure))
-        #expect(segments.map(\.glyph) == [.error, .error])
+        #expect(segments.map(\.glyph) == [.empty, .empty])
         #expect(segments.allSatisfy { !($0.text ?? "").contains("%") })
         #expect(store.lastAttempt != nil)
 

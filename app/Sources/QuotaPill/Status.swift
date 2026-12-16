@@ -155,10 +155,10 @@ enum ToolData: Equatable, Sendable {
     /// Old numbers are not kept, only when the last good reading was. The
     /// cause is a plain sentence for the panel.
     case error(cause: String?, lastReading: Date?)
-    /// The whole check failed: the header alone says so (design §4.7), and the
-    /// tool shows no line of its own and no old numbers. The menu bar shows it
-    /// as an error.
-    case checkFailed(lastReading: Date?)
+    /// The whole check failed before this tool ever had a good reading. The
+    /// header alone says the check failed (design §4.7); the tool says "No
+    /// reading yet". A tool with a good reading shows it, fresh or old.
+    case noReadingYet
     /// No usage for this tool on this Mac, with the collector's hint.
     case notFound(message: String?)
 }
@@ -234,7 +234,7 @@ enum Status {
         for tool: Tool, report: HarnessReport?, now: Date, failure: String?, lastAttempt: Date?, lastReading: Date?
     ) -> ToolData {
         guard let report else {
-            if failure != nil { return .checkFailed(lastReading: lastReading) }
+            if failure != nil { return .noReadingYet }
             if lastAttempt == nil { return .loading }
             return .notFound(message: "The last refresh returned no \(tool.name) reading.")
         }
@@ -287,8 +287,8 @@ enum Bar {
                     BarSegment(tool: status.tool, glyph: .empty, text: "–")
                 }
             case .old: BarSegment(tool: status.tool, glyph: .old, text: "–")
-            case .error, .checkFailed: BarSegment(tool: status.tool, glyph: .error, text: "–")
-            case .notFound: BarSegment(tool: status.tool, glyph: .empty, text: "–")
+            case .error: BarSegment(tool: status.tool, glyph: .error, text: "–")
+            case .notFound, .noReadingYet: BarSegment(tool: status.tool, glyph: .empty, text: "–")
             }
         }
     }
@@ -311,9 +311,11 @@ enum Bar {
                     + (limit.resetsAt.map { Format.spokenResetsIn($0, now: now) } ?? Format.resetUnknown)
             case .old(_, let lastReading):
                 return "\(name), old data" + (lastReading.map { ", last reading \(Format.ago($0, now: now, spoken: true))" } ?? "")
-            case .error(_, let lastReading), .checkFailed(let lastReading):
+            case .error(_, let lastReading):
                 return "\(name), couldn't read usage, "
-                    + (lastReading.map { "last reading \(Format.ago($0, now: now, spoken: true))" } ?? "no reading yet")
+                    + (lastReading.map { "last reading \(Format.ago($0, now: now, spoken: true))" } ?? "no valid reading yet")
+            case .noReadingYet:
+                return "\(name), no reading yet"
             case .notFound:
                 return "\(name), no usage found"
             }
@@ -397,7 +399,8 @@ enum PanelText {
 
     /// The line under a tool's name (design §4.7): the age of its last good
     /// reading. "Updated 12 min ago" (fresh), "Last reading 3d ago · numbers
-    /// are old" (old), "Couldn't read usage · last reading 2h ago" (error).
+    /// are old" (old), "Couldn't read usage · last reading 2h ago" (error),
+    /// "No reading yet" (the whole check failed before any good reading).
     /// Nil while loading or when nothing was found. VoiceOver gets the same
     /// words with the durations spelled out and a comma for the dot.
     static func dataAge(_ status: ToolStatus, now: Date, spoken: Bool = false) -> String? {
@@ -409,8 +412,10 @@ enum PanelText {
         case .old(_, let lastReading):
             return (lastReading.map { "Last reading \(ago($0))" } ?? "Last reading time unknown") + "\(separator)numbers are old"
         case .error(_, let lastReading):
-            return "Couldn't read usage\(separator)" + (lastReading.map { "last reading \(ago($0))" } ?? "no reading yet")
-        case .loading, .notFound, .checkFailed:
+            return "Couldn't read usage\(separator)" + (lastReading.map { "last reading \(ago($0))" } ?? "no valid reading yet")
+        case .noReadingYet:
+            return "No reading yet"
+        case .loading, .notFound:
             return nil
         }
     }

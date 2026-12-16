@@ -297,8 +297,9 @@ private struct ToolSection<FocusValue: Hashable>: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.leading, 20)
             }
-        case .checkFailed:
-            // The header says the whole check failed; nothing repeats it here.
+        case .noReadingYet:
+            // The header says the whole check failed; the line under the name
+            // says there is no reading yet. Nothing else to show.
             EmptyView()
         case .notFound:
             // "No usage found yet" is only for the shared empty state, when no

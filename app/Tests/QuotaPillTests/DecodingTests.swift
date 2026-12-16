@@ -134,7 +134,8 @@ struct DecodingTests {
         await store.refresh()?.value
         #expect(store.failure == "The app could not read the collector output.")
         let segments = Bar.segments(Status.tools(reports: store.reports, now: now, failure: store.failure, lastAttempt: now))
-        #expect(segments.map(\.glyph) == [.error, .error])
+        // The header says the check failed; with no good reading yet, no tool shows an error (§4.7).
+        #expect(segments.map(\.glyph) == [.empty, .empty])
     }
 
     @Test(arguments: [-1.0, -0.5])

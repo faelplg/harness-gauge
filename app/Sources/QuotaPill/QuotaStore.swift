@@ -6,9 +6,11 @@ final class QuotaStore {
     private(set) var reports: [HarnessReport] = []
     private(set) var failure: String?
     /// When each tool (by harness id) last had a good reading. Kept when a
-    /// refresh fails, so the error can say how old the last reading is, while
-    /// the readings themselves are dropped (AC25).
+    /// refresh fails, so an error can say how old the last reading is.
     private(set) var lastReadings: [String: Date] = [:]
+    /// Each tool's last good report. When the whole check fails, the panel and
+    /// the menu bar show these by their age, fresh or old (design §4.7).
+    @ObservationIgnored private var lastGood: [String: HarnessReport] = [:]
     /// When the last full refresh finished, whether it worked or not.
     private(set) var lastAttempt: Date?
     private(set) var isLoading = false
@@ -70,7 +72,9 @@ final class QuotaStore {
                     log("Harness Gauge: \(report.name) usage read failed: \(report.message ?? "no message")")
                 }
             } catch {
-                reports = []
+                // The failure is not about one tool: each keeps its last good
+                // reading. Alerts are not involved: the collector fires them.
+                reports = lastGood.keys.sorted().compactMap { lastGood[$0] }
                 failure = error.localizedDescription
                 // The panel says only "Couldn't check usage. Try Refresh."; the
                 // technical cause goes to the log for diagnosis.
@@ -85,6 +89,7 @@ final class QuotaStore {
         for report in collected where report.status == .ok || report.status == .stale {
             guard let asOf = report.dataAsOf, !Status.limits(of: report).isEmpty else { continue }
             lastReadings[report.harness] = asOf
+            lastGood[report.harness] = report
         }
     }
 }

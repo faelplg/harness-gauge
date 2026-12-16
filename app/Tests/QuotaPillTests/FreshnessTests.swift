@@ -89,7 +89,23 @@ struct FreshnessTests {
         #expect(PanelText.dataAge(withReading, now: now, spoken: true) == "Couldn't read usage, last reading 2 hours ago")
         #expect(PanelText.dataAgeGlyph(withReading) == .error)
         let never = Status.tools(reports: [failed], now: now, lastAttempt: now)[0]
-        #expect(PanelText.dataAge(never, now: now) == "Couldn't read usage · no reading yet")
+        #expect(PanelText.dataAge(never, now: now) == "Couldn't read usage · no valid reading yet")
+    }
+
+    @Test func anErrorWithNoValidReadingEverSaysNoValidReadingYet() throws {
+        // §4.7: "(or '· no valid reading yet' when there was never a valid one)", for any per-tool error.
+        let invalid = try Fixture.report(status: "invalid", windows: [], minutesAgo: nil, message: "The last reading couldn't be understood.")
+        let failed = try Fixture.report("codex", status: "error", windows: [], minutesAgo: nil, message: "Boom")
+        let tools = Status.tools(reports: [invalid, failed], now: now, lastAttempt: now)
+        #expect(tools.map { PanelText.dataAge($0, now: now) } == [
+            "Couldn't read usage · no valid reading yet", "Couldn't read usage · no valid reading yet",
+        ])
+        #expect(tools.map { PanelText.dataAge($0, now: now, spoken: true) } == [
+            "Couldn't read usage, no valid reading yet", "Couldn't read usage, no valid reading yet",
+        ])
+        #expect(Bar.accessibilityValue(tools, now: now)
+            == "Claude Code, couldn't read usage, no valid reading yet. Codex, couldn't read usage, no valid reading yet")
+        #expect(tools.map(PanelText.dataAgeGlyph) == [.error, .error])
     }
 
     @Test func loadingAndNothingFoundHaveNoDataAge() throws {
@@ -129,8 +145,8 @@ struct FreshnessTests {
             let segment = Bar.segments(tools)[0]
             #expect(segment == BarSegment(tool: .claude, glyph: .error, text: "–"))
             #expect(tools[0].data == .error(cause: "The last reading couldn't be understood.", lastReading: nil))
-            #expect(PanelText.dataAge(tools[0], now: now) == "Couldn't read usage · no reading yet")
-            #expect(Bar.accessibilityValue(tools, now: now).hasPrefix("Claude Code, couldn't read usage, no reading yet. Codex, "))
+            #expect(PanelText.dataAge(tools[0], now: now) == "Couldn't read usage · no valid reading yet")
+            #expect(Bar.accessibilityValue(tools, now: now).hasPrefix("Claude Code, couldn't read usage, no valid reading yet. Codex, "))
             #expect(!Bar.accessibilityValue(tools, now: now).contains("0%"))
             #expect(PanelText.rows(tools[0], now: now).isEmpty)
         }
@@ -138,7 +154,7 @@ struct FreshnessTests {
 
     // MARK: Gap d: a failed collector run after readings were shown (AC25)
 
-    @Test func aFailedRunAfterReadingsDropsTheNumbersAndKeepsOnlyTheirAge() async throws {
+    @Test func aFailedRunAfterReadingsKeepsThemAndShowsThemOldOnceTheyAge() async throws {
         let claude = try Fixture.report(minutesAgo: 1)
         let codex = try Fixture.report("codex", minutesAgo: 2)
         var shouldFail = false
@@ -160,20 +176,19 @@ struct FreshnessTests {
             reports: store.reports, now: later, failure: store.failure,
             lastAttempt: store.lastAttempt, lastReadings: store.lastReadings
         )
+        // The header alone says the check failed; each tool keeps its last good
+        // reading, old by now (design §4.7): no error glyph, no current %.
         #expect(Bar.segments(tools) == [
-            BarSegment(tool: .claude, glyph: .error, text: "–"),
-            BarSegment(tool: .codex, glyph: .error, text: "–"),
+            BarSegment(tool: .claude, glyph: .old, text: "–"),
+            BarSegment(tool: .codex, glyph: .old, text: "–"),
         ])
-        #expect(tools.allSatisfy { PanelText.rows($0, now: later).isEmpty })
-        // The panel's header alone says the check failed; the age stays for the menu bar.
-        #expect(store.lastReadings.count == 2)
-        #expect(tools.map(\.data) == [
-            .checkFailed(lastReading: store.lastReadings["claude"]), .checkFailed(lastReading: store.lastReadings["codex"]),
+        #expect(tools.allSatisfy { PanelText.rows($0, now: later).allSatisfy(\.isOld) })
+        #expect(tools.map { PanelText.dataAge($0, now: later) } == [
+            "Last reading 2h ago · numbers are old", "Last reading 2h ago · numbers are old",
         ])
-        #expect(tools.map { PanelText.dataAge($0, now: later) } == [nil, nil])
         let value = Bar.accessibilityValue(tools, now: later)
         #expect(!value.contains("%"))
-        #expect(value == "Claude Code, couldn't read usage, last reading 2 hours ago. Codex, couldn't read usage, last reading 2 hours ago")
+        #expect(value == "Claude Code, old data, last reading 2 hours ago. Codex, old data, last reading 2 hours ago")
     }
 
     @Test func aSourceErrorAfterReadingsKeepsOnlyTheAgeOfTheLastReading() async throws {
@@ -210,9 +225,8 @@ struct FreshnessTests {
             reports: store.reports, now: now, failure: store.failure,
             lastAttempt: store.lastAttempt, lastReadings: store.lastReadings
         )
-        #expect(tools.map(\.data) == [.checkFailed(lastReading: nil), .checkFailed(lastReading: nil)])
-        #expect(Bar.accessibilityValue(tools, now: now)
-            == "Claude Code, couldn't read usage, no reading yet. Codex, couldn't read usage, no reading yet")
+        #expect(tools.map(\.data) == [.noReadingYet, .noReadingYet])
+        #expect(Bar.accessibilityValue(tools, now: now) == "Claude Code, no reading yet. Codex, no reading yet")
     }
 
     @Test func everyFailedRefreshMovesTheCheckTime() async throws {
@@ -271,7 +285,7 @@ struct FreshnessTests {
             reports: [], now: now, failure: "The app could not read the collector output.", lastAttempt: now,
             lastReadings: ["claude": ago(2 * 60)]
         )
-        #expect(tools.map(\.data) == [.checkFailed(lastReading: ago(2 * 60)), .checkFailed(lastReading: nil)])
+        #expect(tools.map(\.data) == [.noReadingYet, .noReadingYet])
     }
 
     @Test func noDataStateShowsTheWordCollector() throws {
@@ -324,7 +338,7 @@ struct FreshnessTests {
         let tools = Status.tools(
             reports: store.reports, now: now, failure: store.failure, lastAttempt: store.lastAttempt, lastReadings: store.lastReadings
         )
-        #expect(tools.map(\.data) == [.checkFailed(lastReading: nil), .checkFailed(lastReading: nil)])
+        #expect(tools.map(\.data) == [.noReadingYet, .noReadingYet])
         #expect(PanelText.checked(lastAttempt: now, isRefreshing: false, checkFailed: store.failure != nil, now: now)
             == "Couldn't check usage. Try Refresh.")
     }

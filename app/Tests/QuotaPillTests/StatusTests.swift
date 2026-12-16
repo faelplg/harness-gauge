@@ -169,7 +169,8 @@ struct StatusTests {
             #expect(Bar.segments(tools).allSatisfy { !$0.glyph.isQuotaState && !($0.text ?? "").contains("%") })
         }
         #expect(Bar.segments(Fixture.tools([], initial: true)).map(\.glyph) == [.loading, .loading])
-        #expect(Bar.segments(Fixture.tools([], failure: "x")).map(\.glyph) == [.error, .error])
+        // A failed whole check before any good reading: "No reading yet", not a tool error (§4.7).
+        #expect(Bar.segments(Fixture.tools([], failure: "x")).map(\.glyph) == [.empty, .empty])
     }
 
     @Test func loadingLastsOnlyUntilTheFirstRefreshFinishes() throws {

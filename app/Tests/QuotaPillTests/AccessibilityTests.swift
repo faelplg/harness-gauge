@@ -23,7 +23,7 @@ struct AccessibilityTests {
             == "Claude Code, 5-hour limit, 100% used, limit reached, resets in 1 h 5 min. Codex, old data, last reading 3 days ago")
         #expect(Bar.accessibilityValue(Fixture.tools([], initial: true), now: now) == "Claude Code, loading. Codex, loading")
         #expect(Bar.accessibilityValue(Fixture.tools([], failure: "x"), now: now)
-            == "Claude Code, couldn't read usage, no reading yet. Codex, couldn't read usage, no reading yet")
+            == "Claude Code, no reading yet. Codex, no reading yet")
     }
 
     @Test func eachPanelRowIsOneElementWithLabelAndValue() throws {

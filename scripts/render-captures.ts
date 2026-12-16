@@ -89,8 +89,11 @@ const scenarios = [
   { name: "invalid-value", reports: [plain("claude", [], { status: "invalid", message: "The last reading couldn't be understood." }), codexOK], lastReadings: { claude: minutesAgo(2 * 60), codex: minutesAgo(2) } },
   // A Claude Code limit without its kind: the error state with its own cause.
   { name: "claude-no-kind", reports: [plain("claude", [], { status: "invalid", message: "The last limit saved doesn't say if it's 5-hour or weekly. Use Claude Code once to refresh it." }), codexOK] },
-  // (iii) The collector run failed after readings were shown: no old numbers, only their age.
-  { name: "collector-failure", reports: [], failure: "The collector exited with code 1.", lastReadings: { claude: minutesAgo(2 * 60), codex: minutesAgo(2 * 60) } },
+  // (iii) The whole check failed after readings were shown: only the header says so; each tool keeps
+  // its last good reading by its age (design §4.7), here Claude Code fresh and Codex old.
+  { name: "collector-failure", reports: [claudeOK, plain("codex", [window(fiveHour("primary", 0, []), 62), window(weekly("secondary", 3000, []), 44)], { status: "stale", dataAsOf: minutesAgo(3 * 24 * 60), staleAge: "3d" })], failure: "The collector exited with code 1.", lastReadings: { claude: minutesAgo(1), codex: minutesAgo(3 * 24 * 60) } },
+  // The whole check failed before any good reading: "No reading yet" per tool.
+  { name: "collector-failure-first", reports: [], failure: "bun not found. Install it with: brew install bun" },
   { name: "loading", reports: [], loading: true },
   { name: "empty", reports: [
     plain("claude", [], { status: "unavailable", message: "No Claude Code usage recorded yet. Install the quota-pill plugin in Claude Code and send a message." }),
