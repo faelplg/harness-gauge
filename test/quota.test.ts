@@ -107,6 +107,27 @@ describe("claude", () => {
     }
   });
 
+  test.each([-1, -0.5])("reports unavailable for a negative usage percentage (%p), never 0%", async (percentUsed) => {
+    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    try {
+      const time = Date.now();
+      await Bun.write(snapshotPath(home), JSON.stringify({
+        capturedAt: new Date(time - 60_000),
+        rateLimits: [
+          { kind: "five_hour", percentUsed, resetsAt: new Date(time + HOUR_MS) },
+          { kind: "seven_day", percentUsed: 40, resetsAt: new Date(time + 24 * HOUR_MS) },
+        ],
+      }));
+      expect(await collectSnapshot(home, "claude")).toMatchObject({
+        status: "unavailable",
+        windows: [],
+        message: "Claude Code recorded an invalid usage percentage. Use Claude Code to refresh it.",
+      });
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
   test.each([
     ["missing", {}],
     ["empty", { kind: "" }],
@@ -440,6 +461,24 @@ describe("codex", () => {
         primary: { used_percent: usedPercent, window_minutes: 300 },
       }) + "\n");
       expect(await collectSnapshot(home, "codex")).toMatchObject({ status: "unavailable", windows: [] });
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  test.each([-1, -0.5])("reports unavailable for a negative usage percentage (%p), never 0%", async (usedPercent) => {
+    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    try {
+      const path = join(home, ".codex", "sessions", "session.jsonl");
+      await Bun.write(path, event(new Date().toISOString(), {
+        primary: { used_percent: usedPercent, window_minutes: 300 },
+        secondary: { used_percent: 20, window_minutes: 10080 },
+      }) + "\n");
+      expect(await collectSnapshot(home, "codex")).toMatchObject({
+        status: "unavailable",
+        windows: [],
+        message: "Codex recorded an invalid usage percentage. Use Codex to refresh it.",
+      });
     } finally {
       await rm(home, { recursive: true, force: true });
     }

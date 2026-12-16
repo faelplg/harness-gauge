@@ -24,7 +24,8 @@ const rank = (kind: string) => {
 };
 
 export function parseClaude(snapshot: RateLimitSnapshot, now: Date) {
-  if (snapshot.rateLimits.some((limit) => !Number.isFinite(limit?.percentUsed))) {
+  // A negative % is invalid, not 0% used (AC3). Over 100 stays valid: an exceeded limit, shown as 100%.
+  if (snapshot.rateLimits.some((limit) => !Number.isFinite(limit?.percentUsed) || limit.percentUsed < 0)) {
     throw new UnavailableError("Claude Code recorded an invalid usage percentage. Use Claude Code to refresh it.");
   }
   // Without its kind a limit cannot be told apart; dropping it could show the

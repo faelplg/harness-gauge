@@ -63,7 +63,8 @@ export function parseCodex(snapshot: CodexSnapshot, now: Date) {
   })) {
     if (!raw) continue;
     const usedPct = raw.used_percent;
-    if (typeof usedPct !== "number" || !Number.isFinite(usedPct)) {
+    // A negative % is invalid, not 0% used (AC3). Over 100 stays valid: an exceeded limit, shown as 100%.
+    if (typeof usedPct !== "number" || !Number.isFinite(usedPct) || usedPct < 0) {
       throw new UnavailableError("Codex recorded an invalid usage percentage. Use Codex to refresh it.");
     }
     const resetsAt = raw.resets_at ? new Date(raw.resets_at * 1000) : undefined;
