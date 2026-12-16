@@ -107,6 +107,29 @@ describe("claude", () => {
     }
   });
 
+  test.each([
+    ["missing", {}],
+    ["empty", { kind: "" }],
+    ["not a string", { kind: 5 }],
+  ])("reports unavailable when a limit's kind is %s, instead of dropping that limit", async (_, kind) => {
+    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    try {
+      const time = Date.now();
+      const resetsAt = new Date(time + HOUR_MS);
+      await Bun.write(snapshotPath(home), JSON.stringify({
+        capturedAt: new Date(time - 60_000),
+        rateLimits: [{ percentUsed: 40, resetsAt, ...kind }, { kind: "seven_day", percentUsed: 55, resetsAt }],
+      }));
+      expect(await collectSnapshot(home, "claude")).toMatchObject({
+        status: "unavailable",
+        windows: [],
+        message: "Claude Code recorded a limit without a kind. Use Claude Code to refresh it.",
+      });
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
   test("resets windows whose recorded reset time has passed", () => {
     const { windows, dataAsOf } = parseClaude(
       {

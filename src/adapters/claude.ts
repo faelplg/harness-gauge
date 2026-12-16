@@ -27,6 +27,11 @@ export function parseClaude(snapshot: RateLimitSnapshot, now: Date) {
   if (snapshot.rateLimits.some((limit) => !Number.isFinite(limit?.percentUsed))) {
     throw new UnavailableError("Claude Code recorded an invalid usage percentage. Use Claude Code to refresh it.");
   }
+  // Without its kind a limit cannot be told apart; dropping it could show the
+  // other one as the only limit, so the whole reading is unavailable (AC3).
+  if (snapshot.rateLimits.some((limit) => typeof limit.kind !== "string" || limit.kind === "")) {
+    throw new UnavailableError("Claude Code recorded a limit without a kind. Use Claude Code to refresh it.");
+  }
   const windows: QuotaWindow[] = [...snapshot.rateLimits]
     .sort((a, b) => rank(a.kind) - rank(b.kind))
     .map((limit) => {
