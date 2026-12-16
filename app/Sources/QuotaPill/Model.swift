@@ -80,7 +80,8 @@ extension HarnessReport {
     /// whole collector run. It is not skipped: without it the tool could show
     /// the wrong limit, or a weekly-only account, as current (AC3). So does a
     /// "windows" that is not a list, and a 5-hour or weekly window without a
-    /// %. Other windows without a % (an unlimited spend) stay valid.
+    /// usable % (`isUsable`). Other windows without a % (an unlimited spend)
+    /// stay valid.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         harness = try c.decode(String.self, forKey: .harness)
@@ -93,10 +94,7 @@ extension HarnessReport {
             decoded = nil
         }
         let valid = decoded.flatMap { windows in
-            windows.allSatisfy { window in
-                guard let window else { return false }
-                return window.creditBalance == true || LimitKind(minutes: window.windowMinutes) == nil || window.usedPct != nil
-            } ? windows.compactMap { $0 } : nil
+            windows.allSatisfy { $0.map(Self.isUsable) ?? false } ? windows.compactMap { $0 } : nil
         }
         let malformed = valid == nil
         status = malformed ? .invalid : try c.decode(ReportStatus.self, forKey: .status)
@@ -107,6 +105,16 @@ extension HarnessReport {
             : try? c.decodeIfPresent(String.self, forKey: .message)
         dataAsOf = try? c.decodeIfPresent(Date.self, forKey: .dataAsOf)
         staleAge = try? c.decodeIfPresent(String.self, forKey: .staleAge)
+    }
+
+    /// A 5-hour or weekly window needs a real %: present, finite and not
+    /// negative. Shown clamped, a negative or missing % would read as a current
+    /// 0% (AC3). Over 100 stays valid (an exceeded limit, shown as 100%).
+    /// Credit balances and windows of unknown length keep their own rules.
+    static func isUsable(_ window: QuotaWindow) -> Bool {
+        guard window.creditBalance != true, LimitKind(minutes: window.windowMinutes) != nil else { return true }
+        guard let pct = window.usedPct else { return false }
+        return pct.isFinite && pct >= 0
     }
 }
 

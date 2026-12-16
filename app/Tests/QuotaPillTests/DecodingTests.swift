@@ -136,4 +136,48 @@ struct DecodingTests {
         let segments = Bar.segments(Status.tools(reports: store.reports, now: now, failure: store.failure, lastAttempt: now))
         #expect(segments.map(\.glyph) == [.error, .error])
     }
+
+    @Test(arguments: [-1.0, -0.5])
+    func aNegativePercentOnALimitIsAnErrorNeverZeroPercent(pct: Double) throws {
+        let tools = try decode("""
+        [
+          {"harness": "claude", "name": "Claude Code", "status": "ok", "dataAsOf": "2026-10-10T02:59:00Z",
+           "windows": [{"id": "five_hour", "label": "5h", "windowMinutes": 300, "usedPct": \(pct)},
+                       {"id": "seven_day", "label": "Week", "windowMinutes": 10080, "usedPct": 55}]},
+        \(codexOK)
+        ]
+        """)
+        #expect(tools[0].data == .error(cause: "Claude Code sent a reading the app couldn't understand.", lastReading: nil))
+        #expect(Bar.segments(tools) == [
+            BarSegment(tool: .claude, glyph: .error, text: "–"),
+            BarSegment(tool: .codex, glyph: .lasts, text: "42%"),
+        ])
+    }
+
+    @Test func aNonFinitePercentOnALimitIsAnError() throws {
+        // JSON cannot carry NaN or infinity, so this one is built in code.
+        let window = QuotaWindow(
+            id: "five_hour", label: "5h", usedPct: .infinity, creditBalance: nil, resetsAt: nil,
+            detail: nil, windowMinutes: 300, pace: nil
+        )
+        #expect(!HarnessReport.isUsable(window))
+        let nan = QuotaWindow(
+            id: "seven_day", label: "Week", usedPct: .nan, creditBalance: nil, resetsAt: nil,
+            detail: nil, windowMinutes: 10080, pace: nil
+        )
+        #expect(!HarnessReport.isUsable(nan))
+    }
+
+    @Test func overOneHundredStaysValidAndOtherWindowsKeepTheirRules() throws {
+        let tools = try decode("""
+        [
+          {"harness": "claude", "name": "Claude Code", "status": "ok", "dataAsOf": "2026-10-10T02:59:00Z",
+           "windows": [{"id": "five_hour", "label": "5h", "windowMinutes": 300, "usedPct": 112.5},
+                       {"id": "spend_limit", "label": "Spend limit", "usedPct": -3},
+                       {"id": "credits", "label": "Credits", "windowMinutes": 300, "usedPct": -1, "creditBalance": true}]},
+        \(codexOK)
+        ]
+        """)
+        #expect(Bar.segments(tools)[0] == BarSegment(tool: .claude, glyph: .reached, text: "100%"))
+    }
 }
