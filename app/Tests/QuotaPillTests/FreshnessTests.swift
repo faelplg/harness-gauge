@@ -129,7 +129,8 @@ struct FreshnessTests {
             let tools = Fixture.tools([report, try Fixture.report("codex")])
             let segment = Bar.segments(tools)[0]
             #expect(segment == BarSegment(tool: .claude, glyph: .empty, text: "–"))
-            #expect(!Bar.accessibilityValue(tools, now: now).contains("Claude Code, 5-hour limit, 0%"))
+            #expect(Bar.accessibilityValue(tools, now: now).hasPrefix("Claude Code, no usage found. Codex, "))
+            #expect(!Bar.accessibilityValue(tools, now: now).contains("0%"))
             #expect(PanelText.rows(tools[0], now: now).isEmpty)
         }
     }
@@ -185,5 +186,51 @@ struct FreshnessTests {
         )[0]
         #expect(status.data == .error(cause: "Query timed out.", lastReading: good.dataAsOf))
         #expect(Bar.segments([status])[0] == BarSegment(tool: .claude, glyph: .error, text: "–"))
+    }
+
+    // MARK: Round 2: what counts as a reading, and the check time
+
+    @Test func aReportWithoutA5HourOrWeeklyLimitIsNotRememberedAsAReading() async throws {
+        let noLimits = try Fixture.report(windows: [Fixture.window("spend_limit", minutes: nil, pct: 30)], minutesAgo: 1)
+        let empty = try Fixture.report("codex", windows: [], minutesAgo: 1)
+        var fail = false
+        let store = QuotaStore { _ in
+            if fail { throw CollectorError.failed("The collector exited with code 1.") }
+            return [noLimits, empty]
+        }
+        await store.refresh()?.value
+        #expect(store.lastReadings.isEmpty)
+        fail = true
+        await store.refresh()?.value
+        let tools = Status.tools(
+            reports: store.reports, now: now, failure: store.failure,
+            lastAttempt: store.lastAttempt, lastReadings: store.lastReadings
+        )
+        #expect(tools.map { PanelText.dataAge($0, now: now) } == [
+            "Couldn't read usage · no reading yet", "Couldn't read usage · no reading yet",
+        ])
+    }
+
+    @Test func everyFailedRefreshMovesTheCheckTime() async throws {
+        let store = QuotaStore { _ in throw CollectorError.failed("Collector failed") }
+        await store.refresh()?.value
+        let first = try #require(store.lastAttempt)
+        try await Task.sleep(for: .milliseconds(20))
+        await store.refresh()?.value
+        let second = try #require(store.lastAttempt)
+        #expect(second > first)
+    }
+
+    @Test func theEmptyStateNamesTheToolOnce() throws {
+        let tools = Fixture.tools([
+            try Fixture.report(status: "unavailable", windows: [], minutesAgo: nil,
+                               message: "Claude Code recorded an invalid usage percentage. Use Claude Code to refresh it."),
+            try Fixture.report("codex", status: "unavailable", windows: [], minutesAgo: nil,
+                               message: "No session in the last 8 days."),
+        ])
+        #expect(tools.map(PanelText.notFoundLine) == [
+            "Claude Code recorded an invalid usage percentage. Use Claude Code to refresh it.",
+            "Codex: No session in the last 8 days.",
+        ])
     }
 }

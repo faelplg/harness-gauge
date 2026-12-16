@@ -64,10 +64,11 @@ final class QuotaStore {
         }
     }
 
-    /// Notes when each tool's reading was taken, for readings with numbers.
+    /// Notes when each tool's reading was taken, only for readings the panel
+    /// shows: with a 5-hour or weekly limit.
     private func remember(_ collected: [HarnessReport]) {
         for report in collected where report.status == .ok || report.status == .stale {
-            guard let asOf = report.dataAsOf else { continue }
+            guard let asOf = report.dataAsOf, !Status.limits(of: report).isEmpty else { continue }
             lastReadings[report.harness] = asOf
         }
     }

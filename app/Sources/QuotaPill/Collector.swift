@@ -68,8 +68,15 @@ enum Collector {
 
     /// The collector's reports. A report that cannot be decoded is left out,
     /// so its tool shows as unavailable and the other tool stays usable (AC3).
+    /// When there were reports and none decodes, the run failed: it is not
+    /// "nothing found".
     static func decode(_ data: Data) throws -> [HarnessReport] {
-        try decoder.decode([Lossy<HarnessReport>].self, from: data).compactMap(\.value)
+        let decoded = try decoder.decode([Lossy<HarnessReport>].self, from: data)
+        let reports = decoded.compactMap(\.value)
+        if reports.isEmpty && !decoded.isEmpty {
+            throw CollectorError.failed("The app could not read the collector output.")
+        }
+        return reports
     }
 
     static func arguments(cli: String, force: Bool) -> [String] {

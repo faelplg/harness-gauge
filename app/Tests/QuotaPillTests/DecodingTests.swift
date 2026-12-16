@@ -4,6 +4,7 @@ import Testing
 
 /// AC3: one tool's malformed reading degrades that tool to unavailable and
 /// never breaks, or borrows numbers from, the other tool.
+@MainActor
 struct DecodingTests {
     private let now = try! Date("2026-10-10T03:00:00Z", strategy: .iso8601)
 
@@ -47,5 +48,92 @@ struct DecodingTests {
             BarSegment(tool: .claude, glyph: .empty, text: "–"),
             BarSegment(tool: .codex, glyph: .lasts, text: "42%"),
         ])
+    }
+
+    private func decode(_ json: String) throws -> [ToolStatus] {
+        Status.tools(reports: try Collector.decode(Data(json.utf8)), now: now, lastAttempt: now)
+    }
+
+    private let codexOK = #"""
+      {"harness": "codex", "name": "Codex", "status": "ok", "dataAsOf": "2026-10-10T02:58:00Z",
+       "windows": [{"id": "primary", "label": "5h", "windowMinutes": 300, "usedPct": 42}]}
+    """#
+
+    @Test(arguments: [#""usedPct": null"#, #""detail": "no usedPct""#])
+    func aFiveHourWindowWithoutAPercentMakesTheToolUnavailable(usedPct: String) throws {
+        let tools = try decode("""
+        [
+          {"harness": "claude", "name": "Claude Code", "status": "ok", "dataAsOf": "2026-10-10T02:59:00Z",
+           "windows": [{"id": "five_hour", "label": "5h", "windowMinutes": 300, \(usedPct)},
+                       {"id": "seven_day", "label": "Week", "windowMinutes": 10080, "usedPct": 55}]},
+        \(codexOK)
+        ]
+        """)
+        // Not a weekly-only account with a current 55%.
+        #expect(tools[0].data == .notFound(message: "Claude Code sent a reading the app could not read."))
+        #expect(Bar.segments(tools) == [
+            BarSegment(tool: .claude, glyph: .empty, text: "–"),
+            BarSegment(tool: .codex, glyph: .lasts, text: "42%"),
+        ])
+    }
+
+    @Test func aWeeklyWindowWithoutAPercentMakesTheToolUnavailable() throws {
+        let tools = try decode("""
+        [
+          {"harness": "claude", "name": "Claude Code", "status": "ok", "dataAsOf": "2026-10-10T02:59:00Z",
+           "windows": [{"id": "five_hour", "label": "5h", "windowMinutes": 300, "usedPct": 45},
+                       {"id": "seven_day", "label": "Week", "windowMinutes": 10080, "usedPct": null}]},
+        \(codexOK)
+        ]
+        """)
+        #expect(Bar.segments(tools)[0] == BarSegment(tool: .claude, glyph: .empty, text: "–"))
+    }
+
+    @Test func unknownAndCreditWindowsBesideAFiveHourLimitKeepTheToolUsable() throws {
+        let tools = try decode("""
+        [
+          {"harness": "claude", "name": "Claude Code", "status": "ok", "dataAsOf": "2026-10-10T02:59:00Z",
+           "windows": [{"id": "five_hour", "label": "5h", "windowMinutes": 300, "usedPct": 45},
+                       {"id": "future_window", "label": "future_window", "usedPct": 5},
+                       {"id": "spend_limit", "label": "Spend limit", "usedPct": null},
+                       {"id": "credits", "label": "Credits", "windowMinutes": 300, "usedPct": null, "creditBalance": true}]},
+        \(codexOK)
+        ]
+        """)
+        #expect(tools[0].limits.map(\.kind) == [.fiveHour])
+        #expect(Bar.segments(tools) == [
+            BarSegment(tool: .claude, glyph: .lasts, text: "45%"),
+            BarSegment(tool: .codex, glyph: .lasts, text: "42%"),
+        ])
+    }
+
+    @Test func aCodexWeeklyOnlyAccountDecodesAndShowsItsWeeklyLimit() throws {
+        let tools = try decode(#"""
+        [
+          {"harness": "codex", "name": "Codex", "status": "ok", "dataAsOf": "2026-10-10T02:58:00Z",
+           "windows": [{"id": "primary", "label": "Week", "windowMinutes": 10080, "usedPct": 22}]}
+        ]
+        """#)
+        #expect(tools[1].weeklyOnly)
+        #expect(Bar.segments(tools)[1] == BarSegment(tool: .codex, glyph: .lasts, text: "22%"))
+    }
+
+    @Test(arguments: [#""windows": "bad""#, #""windows": {}"#])
+    func windowsThatAreNotAListMakeTheToolUnavailable(windows: String) throws {
+        let tools = try decode("""
+        [{"harness": "claude", "name": "Claude Code", "status": "ok", "dataAsOf": "2026-10-10T02:59:00Z", \(windows)}]
+        """)
+        #expect(tools[0].data == .notFound(message: "Claude Code sent a reading the app could not read."))
+    }
+
+    @Test func collectorOutputWhereNoReportDecodesIsAFailureNotEmpty() async throws {
+        let output = Data(#"[null, {"name": "Claude Code"}]"#.utf8)
+        #expect(throws: CollectorError.self) { try Collector.decode(output) }
+        #expect(try Collector.decode(Data("[]".utf8)).isEmpty)
+        let store = QuotaStore { _ in try Collector.decode(output) }
+        await store.refresh()?.value
+        #expect(store.failure == "The app could not read the collector output.")
+        let segments = Bar.segments(Status.tools(reports: store.reports, now: now, failure: store.failure, lastAttempt: now))
+        #expect(segments.map(\.glyph) == [.error, .error])
     }
 }

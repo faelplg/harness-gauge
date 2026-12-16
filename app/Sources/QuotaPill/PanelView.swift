@@ -176,8 +176,8 @@ struct PanelContent: View {
                 .captureRegion("empty body", theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
             ForEach(tools) { status in
-                if case .notFound(let message?) = status.data {
-                    Text("\(status.tool.name): \(message)")
+                if let hint = PanelText.notFoundLine(status) {
+                    Text(hint)
                         .font(Typography.secondary)
                         .foregroundStyle(theme.muted.color)
                         .captureRegion("\(status.tool.name) message", theme.muted)

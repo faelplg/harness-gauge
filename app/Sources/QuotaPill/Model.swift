@@ -77,16 +77,30 @@ extension HarnessReport {
 
     /// A malformed window makes the report unavailable instead of failing the
     /// whole collector run. It is not skipped: without it the tool could show
-    /// the wrong limit, or a weekly-only account, as current (AC3).
+    /// the wrong limit, or a weekly-only account, as current (AC3). So does a
+    /// "windows" that is not a list, and a 5-hour or weekly window without a
+    /// %. Other windows without a % (an unlimited spend) stay valid.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         harness = try c.decode(String.self, forKey: .harness)
         name = try c.decode(String.self, forKey: .name)
-        let decoded = (try? c.decodeIfPresent([Lossy<QuotaWindow>].self, forKey: .windows)) ?? []
-        let malformed = decoded.contains { $0.value == nil }
+        // Nil when "windows" is there but is not a list; absent or null is no windows.
+        let decoded: [QuotaWindow?]?
+        do {
+            decoded = (try c.decodeIfPresent([Lossy<QuotaWindow>].self, forKey: .windows) ?? []).map(\.value)
+        } catch {
+            decoded = nil
+        }
+        let valid = decoded.flatMap { windows in
+            windows.allSatisfy { window in
+                guard let window else { return false }
+                return window.creditBalance == true || LimitKind(minutes: window.windowMinutes) == nil || window.usedPct != nil
+            } ? windows.compactMap { $0 } : nil
+        }
+        let malformed = valid == nil
         status = malformed ? .unavailable : try c.decode(ReportStatus.self, forKey: .status)
         plan = try? c.decodeIfPresent(String.self, forKey: .plan)
-        windows = malformed ? [] : decoded.compactMap(\.value)
+        windows = valid ?? []
         message = malformed
             ? "\(name) sent a reading the app could not read."
             : try? c.decodeIfPresent(String.self, forKey: .message)

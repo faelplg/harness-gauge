@@ -92,7 +92,7 @@ describe("type sizes (AC-G19)", () => {
     ["PanelView.swift", "Text(PanelText.emptyBody)", "secondary"],
     ["PanelView.swift", 'Text("Reading usage…")', "secondary"],
     ["PanelView.swift", "Text(line)", "secondary"],
-    ["PanelView.swift", 'Text("\\(status.tool.name): \\(message)")', "secondary"],
+    ["PanelView.swift", "Text(hint)", "secondary"],
   ])("%s %s uses Typography.%s", async (file, call, role) => {
     const text = await Bun.file(join(sources, file)).text();
     const start = text.indexOf(call);

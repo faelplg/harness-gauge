@@ -407,6 +407,13 @@ enum PanelText {
         }
     }
 
+    /// One tool's hint in the shared empty state, named once: the collector's
+    /// messages often start with the tool name already.
+    static func notFoundLine(_ status: ToolStatus) -> String? {
+        guard case .notFound(let message?) = status.data else { return nil }
+        return message.hasPrefix(status.tool.name) ? message : "\(status.tool.name): \(message)"
+    }
+
     static let emptyTitle = "No usage found yet"
     static let emptyBody = "Harness Gauge reads Claude Code and Codex usage on this Mac. Use either one once and it shows up here."
 }
