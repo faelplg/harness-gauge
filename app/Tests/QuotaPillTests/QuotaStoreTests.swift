@@ -30,6 +30,28 @@ struct QuotaStoreTests {
         #expect(store.failure == nil)
     }
 
+    @Test func aSourceErrorReportIsLoggedWithItsToolAndMessage() async throws {
+        let failed = try JSONDecoder().decode(HarnessReport.self, from: Data(#"""
+        {"harness": "codex", "name": "Codex", "status": "error", "windows": [], "message": "Query timed out."}
+        """#.utf8))
+        let invalid = try JSONDecoder().decode(HarnessReport.self, from: Data(#"""
+        {"harness": "claude", "name": "Claude Code", "status": "invalid", "windows": [],
+         "message": "Claude Code sent a reading the app couldn't understand."}
+        """#.utf8))
+        var logged: [String] = []
+        let store = QuotaStore(collect: { _ in [invalid, failed] }, log: { logged.append($0) })
+        await store.refresh()?.value
+        // The panel hides it; the log keeps the cause. Only error reports, only their tool and message.
+        #expect(logged == ["Harness Gauge: Codex usage read failed: Query timed out."])
+    }
+
+    @Test func aFailedCheckIsLogged() async throws {
+        var logged: [String] = []
+        let store = QuotaStore(collect: { _ in throw CollectorError.failed("The collector exited with code 1.") }, log: { logged.append($0) })
+        await store.refresh()?.value
+        #expect(logged == ["Harness Gauge: usage check failed: The collector exited with code 1."])
+    }
+
     private func reading(
         harness: String = "claude", name: String = "Claude Code", short: String = "CC"
     ) throws -> HarnessReport {
