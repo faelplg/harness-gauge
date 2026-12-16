@@ -67,6 +67,11 @@ export function parseCodex(snapshot: CodexSnapshot, now: Date) {
     if (typeof usedPct !== "number" || !Number.isFinite(usedPct) || usedPct < 0) {
       throw invalidReading();
     }
+    // A present length must be a positive whole number. Read as "unknown", a malformed one
+    // could leave the other window shown as current and alone (AC3). Absent or null is unknown.
+    if (raw.window_minutes != null && windowMinutes(raw.window_minutes) === undefined) {
+      throw invalidReading();
+    }
     const resetsAt = raw.resets_at ? new Date(raw.resets_at * 1000) : undefined;
     const expired = resetsAt !== undefined && resetsAt <= now;
     windows.push({

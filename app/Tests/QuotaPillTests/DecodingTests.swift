@@ -209,4 +209,34 @@ struct DecodingTests {
         }
         #expect(logged == ["Harness Gauge: dropped report 1 of 1 (codex): missing \"name\""])
     }
+
+    @Test(arguments: ["300.5", "\"300\"", "-300", "0", "true"])
+    func aMalformedWindowLengthIsAnInvalidReadingNotAnUnknownWindow(length: String) throws {
+        // Erased to "unknown", it would leave the weekly window alone: Claude Code current and weekly-only.
+        let tools = try decode("""
+        [
+          {"harness": "claude", "name": "Claude Code", "status": "ok", "dataAsOf": "2026-10-10T02:59:00Z",
+           "windows": [{"id": "five_hour", "label": "5h", "windowMinutes": \(length), "usedPct": 45},
+                       {"id": "seven_day", "label": "Week", "windowMinutes": 10080, "usedPct": 55}]},
+        \(codexOK)
+        ]
+        """)
+        #expect(tools[0].data == .error(cause: "The last reading couldn't be understood.", lastReading: nil))
+        #expect(!tools[0].weeklyOnly)
+        #expect(Bar.segments(tools)[0] == BarSegment(tool: .claude, glyph: .error, text: "–"))
+    }
+
+    @Test func anAbsentOrNullWindowLengthIsStillAnUnknownWindow() throws {
+        let tools = try decode("""
+        [
+          {"harness": "claude", "name": "Claude Code", "status": "ok", "dataAsOf": "2026-10-10T02:59:00Z",
+           "windows": [{"id": "five_hour", "label": "5h", "windowMinutes": 300, "usedPct": 45},
+                       {"id": "spend_limit", "label": "Spend limit", "usedPct": 10},
+                       {"id": "future_window", "label": "Later", "windowMinutes": null, "usedPct": 20}]},
+        \(codexOK)
+        ]
+        """)
+        #expect(tools[0].limits.map(\.kind) == [.fiveHour])
+        #expect(Bar.segments(tools)[0] == BarSegment(tool: .claude, glyph: .lasts, text: "45%"))
+    }
 }

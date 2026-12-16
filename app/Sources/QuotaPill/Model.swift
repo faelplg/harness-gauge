@@ -27,8 +27,10 @@ extension QuotaWindow {
         case id, label, usedPct, creditBalance, resetsAt, detail, windowMinutes, pace
     }
 
-    /// A malformed length (such as 300.5) is dropped, not fatal: the window
-    /// then has no known limit, and the rest of the report still decodes.
+    /// A length that is present must be a positive whole number of minutes:
+    /// a malformed one (such as 300.5) fails the window, so the report is
+    /// invalid. Erased to "unknown", it could leave the other limit shown as
+    /// current and alone (AC3). Absent or null is a window of unknown length.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -37,7 +39,10 @@ extension QuotaWindow {
         creditBalance = try? c.decodeIfPresent(Bool.self, forKey: .creditBalance)
         resetsAt = try? c.decodeIfPresent(Date.self, forKey: .resetsAt)
         detail = try? c.decodeIfPresent(String.self, forKey: .detail)
-        windowMinutes = try? c.decodeIfPresent(Int.self, forKey: .windowMinutes)
+        windowMinutes = try c.decodeIfPresent(Int.self, forKey: .windowMinutes)
+        if let windowMinutes, windowMinutes <= 0 {
+            throw DecodingError.dataCorruptedError(forKey: .windowMinutes, in: c, debugDescription: "Not a positive length.")
+        }
         // A malformed forecast is dropped: the row then follows the plain-% rule.
         pace = try? c.decodeIfPresent(Pace.self, forKey: .pace)
     }

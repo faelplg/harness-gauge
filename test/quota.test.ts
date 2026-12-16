@@ -571,13 +571,30 @@ describe("codex", () => {
   test.each([
     [300, 300], [10080, 10080], [300.5, undefined], [0, undefined], [-300, undefined],
     [Number.NaN, undefined], [Infinity, undefined], ["300", undefined], [null, undefined], [undefined, undefined],
-  ] as const)("keeps window_minutes %p only as a positive whole number", (raw, expected) => {
-    expect(windowMinutes(raw)).toBe(expected);
-    const { windows } = parseCodex({ timestamp: now, rateLimits: { primary: { used_percent: 5, window_minutes: raw as never } } }, now);
-    expect(windows[0]?.windowMinutes).toBe(expected);
+  ] as const)("keeps window_minutes %p only as a positive whole number", (raw) => {
+    expect(windowMinutes(raw)).toBe(typeof raw === "number" && Number.isInteger(raw) && raw > 0 ? raw : undefined);
   });
 
-  test("a malformed Codex window length leaves the Claude Code reading intact in the JSON", async () => {
+  test.each([[300, 300], [10080, 10080], [null, undefined], [undefined, undefined]] as const)(
+    "reads a window_minutes of %p as a length or as an unknown window",
+    (raw, expected) => {
+      const { windows } = parseCodex({ timestamp: now, rateLimits: { primary: { used_percent: 5, window_minutes: raw as never } } }, now);
+      expect(windows[0]?.windowMinutes).toBe(expected);
+    },
+  );
+
+  test.each([[300.5], [0], [-300], [Number.NaN], [Infinity], ["300"]] as const)(
+    "reports an invalid reading for a malformed window_minutes %p, never an unknown window",
+    (raw) => {
+      // With a valid weekly window beside it, accepting it as unknown would show Codex as weekly-only.
+      expect(() => parseCodex({ timestamp: now, rateLimits: {
+        primary: { used_percent: 5, window_minutes: raw as never },
+        secondary: { used_percent: 20, window_minutes: 10080 },
+      } }, now)).toThrow("The last reading couldn't be understood.");
+    },
+  );
+
+  test("a malformed Codex window length makes Codex invalid and leaves the Claude Code reading intact in the JSON", async () => {
     const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
     try {
       const time = Date.now();
@@ -587,6 +604,7 @@ describe("codex", () => {
       }));
       await Bun.write(join(home, ".codex", "sessions", "session.jsonl"), event(new Date(time - 60_000).toISOString(), {
         primary: { used_percent: 12, window_minutes: 300.5, resets_at: Math.floor((time + HOUR_MS) / 1000) },
+        secondary: { used_percent: 20, window_minutes: 10080 },
       }) + "\n");
       const child = Bun.spawn([process.execPath, "src/cli.ts", "--no-alerts"], {
         cwd: join(import.meta.dir, ".."),
@@ -597,8 +615,9 @@ describe("codex", () => {
       expect(await child.exited).toBe(0);
       expect(reports.map((r) => [r.harness, r.status, r.windows.map((w) => [w.usedPct, w.windowMinutes ?? null])])).toEqual([
         ["claude", "ok", [[45, 300]]],
-        ["codex", "ok", [[12, null]]],
+        ["codex", "invalid", []],
       ]);
+      expect(reports[1]?.message).toBe("The last reading couldn't be understood.");
     } finally {
       await rm(home, { recursive: true, force: true });
     }
