@@ -165,9 +165,12 @@ struct FreshnessTests {
             BarSegment(tool: .codex, glyph: .error, text: "–"),
         ])
         #expect(tools.allSatisfy { PanelText.rows($0, now: later).isEmpty })
-        #expect(tools.map { PanelText.dataAge($0, now: later) } == [
-            "Couldn't read usage · last reading 2h ago", "Couldn't read usage · last reading 2h ago",
+        // The panel's header alone says the check failed; the age stays for the menu bar.
+        #expect(store.lastReadings.count == 2)
+        #expect(tools.map(\.data) == [
+            .checkFailed(lastReading: store.lastReadings["claude"]), .checkFailed(lastReading: store.lastReadings["codex"]),
         ])
+        #expect(tools.map { PanelText.dataAge($0, now: later) } == [nil, nil])
         let value = Bar.accessibilityValue(tools, now: later)
         #expect(!value.contains("%"))
         #expect(value == "Claude Code, couldn't read usage, last reading 2 hours ago. Codex, couldn't read usage, last reading 2 hours ago")
@@ -207,9 +210,9 @@ struct FreshnessTests {
             reports: store.reports, now: now, failure: store.failure,
             lastAttempt: store.lastAttempt, lastReadings: store.lastReadings
         )
-        #expect(tools.map { PanelText.dataAge($0, now: now) } == [
-            "Couldn't read usage · no reading yet", "Couldn't read usage · no reading yet",
-        ])
+        #expect(tools.map(\.data) == [.checkFailed(lastReading: nil), .checkFailed(lastReading: nil)])
+        #expect(Bar.accessibilityValue(tools, now: now)
+            == "Claude Code, couldn't read usage, no reading yet. Codex, couldn't read usage, no reading yet")
     }
 
     @Test func everyFailedRefreshMovesTheCheckTime() async throws {
@@ -268,7 +271,7 @@ struct FreshnessTests {
             reports: [], now: now, failure: "The app could not read the collector output.", lastAttempt: now,
             lastReadings: ["claude": ago(2 * 60)]
         )
-        #expect(tools.map(\.data) == [.error(cause: nil, lastReading: ago(2 * 60)), .error(cause: nil, lastReading: nil)])
+        #expect(tools.map(\.data) == [.checkFailed(lastReading: ago(2 * 60)), .checkFailed(lastReading: nil)])
     }
 
     @Test func noDataStateShowsTheWordCollector() throws {
@@ -321,7 +324,7 @@ struct FreshnessTests {
         let tools = Status.tools(
             reports: store.reports, now: now, failure: store.failure, lastAttempt: store.lastAttempt, lastReadings: store.lastReadings
         )
-        #expect(tools.map(\.data) == [.error(cause: nil, lastReading: nil), .error(cause: nil, lastReading: nil)])
+        #expect(tools.map(\.data) == [.checkFailed(lastReading: nil), .checkFailed(lastReading: nil)])
         #expect(PanelText.checked(lastAttempt: now, isRefreshing: false, checkFailed: store.failure != nil, now: now)
             == "Couldn't check usage. Try Refresh.")
     }

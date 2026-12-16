@@ -151,12 +151,14 @@ enum ToolData: Equatable, Sendable {
     case current([Limit], lastReading: Date)
     /// The last reading is older than `Status.staleAfter`; its numbers are not current.
     case old([Limit], lastReading: Date?)
-    /// The read failed, or gave a reading that cannot be used. Old numbers are
-    /// not kept, only when the last good reading was. The cause is a plain
-    /// sentence for the panel, nil when there is none to give (the header
-    /// already says the whole check failed, or the collector's own error text
-    /// is not plain words).
+    /// The read failed for this tool, or gave a reading that cannot be used.
+    /// Old numbers are not kept, only when the last good reading was. The
+    /// cause is a plain sentence for the panel.
     case error(cause: String?, lastReading: Date?)
+    /// The whole check failed: the header alone says so (design §4.7), and the
+    /// tool shows no line of its own and no old numbers. The menu bar shows it
+    /// as an error.
+    case checkFailed(lastReading: Date?)
     /// No usage for this tool on this Mac, with the collector's hint.
     case notFound(message: String?)
 }
@@ -232,7 +234,7 @@ enum Status {
         for tool: Tool, report: HarnessReport?, now: Date, failure: String?, lastAttempt: Date?, lastReading: Date?
     ) -> ToolData {
         guard let report else {
-            if failure != nil { return .error(cause: nil, lastReading: lastReading) }
+            if failure != nil { return .checkFailed(lastReading: lastReading) }
             if lastAttempt == nil { return .loading }
             return .notFound(message: "The last refresh returned no \(tool.name) reading.")
         }
@@ -285,7 +287,7 @@ enum Bar {
                     BarSegment(tool: status.tool, glyph: .empty, text: "–")
                 }
             case .old: BarSegment(tool: status.tool, glyph: .old, text: "–")
-            case .error: BarSegment(tool: status.tool, glyph: .error, text: "–")
+            case .error, .checkFailed: BarSegment(tool: status.tool, glyph: .error, text: "–")
             case .notFound: BarSegment(tool: status.tool, glyph: .empty, text: "–")
             }
         }
@@ -309,7 +311,7 @@ enum Bar {
                     + (limit.resetsAt.map { Format.spokenResetsIn($0, now: now) } ?? Format.resetUnknown)
             case .old(_, let lastReading):
                 return "\(name), old data" + (lastReading.map { ", last reading \(Format.ago($0, now: now, spoken: true))" } ?? "")
-            case .error(_, let lastReading):
+            case .error(_, let lastReading), .checkFailed(let lastReading):
                 return "\(name), couldn't read usage, "
                     + (lastReading.map { "last reading \(Format.ago($0, now: now, spoken: true))" } ?? "no reading yet")
             case .notFound:
@@ -408,7 +410,7 @@ enum PanelText {
             return (lastReading.map { "Last reading \(ago($0))" } ?? "Last reading time unknown") + "\(separator)numbers are old"
         case .error(_, let lastReading):
             return "Couldn't read usage\(separator)" + (lastReading.map { "last reading \(ago($0))" } ?? "no reading yet")
-        case .loading, .notFound:
+        case .loading, .notFound, .checkFailed:
             return nil
         }
     }
