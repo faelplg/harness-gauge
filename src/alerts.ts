@@ -21,23 +21,28 @@ const JITTER_MS = 2 * 60_000;
 /** Keys written before reset times were stored held the time rounded to 10 minutes. */
 const LEGACY_BUCKET_MS = 600_000;
 
-/** "harness:window:t<reset ms>", or "harness:window:none" when the source has no reset time. */
-function cycleKey(harness: string, windowId: string, resetsAt?: Date): string {
-  return `${harness}:${windowId}:${resetsAt ? `t${resetsAt.getTime()}` : "none"}`;
+/** "harness:slot:kind:t<reset ms>", or a "none" suffix if the reset is unknown. */
+function cycleKey(harness: string, slotId: string, kind: LimitKind, resetsAt?: Date): string {
+  return `${harness}:${slotId}:${kind}:${resetsAt ? `t${resetsAt.getTime()}` : "none"}`;
 }
 
 /**
- * Splits a key into its window ("harness:window"; window ids may contain
- * colons) and its reset time with the tolerance to match it by. Legacy keys
- * end in a 10-minute bucket number, accurate to half a bucket.
+ * Read the reset and optional kind from the right because slot IDs may
+ * contain colons. Older keys omit kind and may end in a 10-minute reset
+ * bucket, accurate to half a bucket.
  */
 function parseKey(key: string) {
   const at = key.lastIndexOf(":");
   const raw = key.slice(at + 1);
   const window = key.slice(0, at);
-  if (raw === "none") return { window, resetMs: null, tolerance: 0 };
-  if (raw.startsWith("t")) return { window, resetMs: Number(raw.slice(1)), tolerance: JITTER_MS };
-  return { window, resetMs: Number(raw) * LEGACY_BUCKET_MS, tolerance: LEGACY_BUCKET_MS / 2 + JITTER_MS };
+  const boundary = window.lastIndexOf(":");
+  const suffix = window.slice(boundary + 1);
+  const hasKind = boundary > window.indexOf(":") && (suffix === "fiveHour" || suffix === "weekly");
+  const kind = hasKind ? suffix : undefined;
+  const identity = { window, slot: kind ? window.slice(0, boundary) : window, kind };
+  if (raw === "none") return { ...identity, resetMs: null, tolerance: 0 };
+  if (raw.startsWith("t")) return { ...identity, resetMs: Number(raw.slice(1)), tolerance: JITTER_MS };
+  return { ...identity, resetMs: Number(raw) * LEGACY_BUCKET_MS, tolerance: LEGACY_BUCKET_MS / 2 + JITTER_MS };
 }
 
 /** A crossing waiting for its notification, so a failed send can be undone. */
@@ -63,22 +68,27 @@ function evaluate(reports: HarnessReport[], previous: AlertState, now: Date) {
       continue;
     }
     const consumed = new Set<string>();
-    const seen = new Set<string>();
+    const seenWindows = new Set<string>();
+    const seenSlots = new Set<string>();
     for (const window of report.windows) {
       const kind = limitKind(window.windowMinutes);
       if (!kind || window.creditBalance || window.usedPct === null || window.pctOutOfRange) continue;
       const usedPct = window.usedPct;
-      const key = cycleKey(report.harness, window.id, window.resetsAt);
-      const { window: id, resetMs } = parseKey(key);
-      seen.add(id);
+      const key = cycleKey(report.harness, window.id, kind, window.resetsAt);
+      const { window: id, slot, resetMs } = parseKey(key);
+      seenWindows.add(id);
+      seenSlots.add(slot);
       // The same window, allowing for reset-time jitter; a window that resets
       // even ten minutes later is a new one and alerts again.
       let notified = 0;
       for (const [oldKey, value] of own) {
         const old = parseKey(oldKey);
-        const same = old.window === id && (old.resetMs === null || resetMs === null
+        if (old.slot !== slot || (old.kind ? old.kind !== kind : consumed.has(oldKey))) continue;
+        // A kind-less key can only identify a slot and reset. Carry it into
+        // the first compatible kind so an upgrade does not repeat a delivery.
+        const same = old.resetMs === null || resetMs === null
           ? old.resetMs === resetMs
-          : Math.abs(old.resetMs - resetMs) <= old.tolerance);
+          : Math.abs(old.resetMs - resetMs) <= old.tolerance;
         if (same) {
           notified = Math.max(notified, value);
           consumed.add(oldKey);
@@ -94,7 +104,8 @@ function evaluate(reports: HarnessReport[], previous: AlertState, now: Date) {
     // A window missing from an otherwise good report keeps its history until it resets.
     for (const [key, value] of own) {
       const old = parseKey(key);
-      if (consumed.has(key) || seen.has(old.window)) continue;
+      const seen = old.kind ? seenWindows.has(old.window) : seenSlots.has(old.slot);
+      if (consumed.has(key) || seen) continue;
       if (old.resetMs === null || old.resetMs + old.tolerance > now.getTime()) next[key] = value;
     }
   }
