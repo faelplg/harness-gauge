@@ -37,7 +37,7 @@ jobs:
       - run: bunx "$CLAUDE_CODE" plugin test
         working-directory: plugins/harness-gauge
 
-  pill:
+  gauge:
     strategy:
       fail-fast: false
       matrix:
