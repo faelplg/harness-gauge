@@ -2,8 +2,9 @@ import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { cachePath, readJson, writeJson } from "./cache.ts";
 import { exec } from "./exec.ts";
-import { formatAge, formatDuration, formatPct, GLYPHS, stateForPct, THRESHOLDS } from "./state.ts";
-import type { HarnessReport } from "./types.ts";
+import { limitKind, type LimitKind } from "./history.ts";
+import { formatDuration, formatPct, THRESHOLDS } from "./state.ts";
+import type { HarnessReport, QuotaWindow } from "./types.ts";
 
 export { THRESHOLDS };
 
@@ -56,16 +57,16 @@ function evaluate(reports: HarnessReport[], previous: AlertState, now: Date) {
   }
   for (const report of reports) {
     const own = Object.entries(previous).filter(([key]) => key.startsWith(`${report.harness}:`));
-    if (report.status !== "ok" && report.status !== "stale") {
-      // Keep state for sources that are temporarily unreachable.
+    if (report.status !== "ok") {
+      // Keep delivered thresholds without recording any new crossings.
       for (const [key, value] of own) next[key] = value;
       continue;
     }
     const consumed = new Set<string>();
     const seen = new Set<string>();
-    // A stale reading is still a lower bound on usage within an unreset window.
     for (const window of report.windows) {
-      if (window.creditBalance || window.usedPct === null) continue;
+      const kind = limitKind(window.windowMinutes);
+      if (!kind || window.creditBalance || window.usedPct === null) continue;
       const usedPct = window.usedPct;
       const key = cycleKey(report.harness, window.id, window.resetsAt);
       const { window: id, resetMs } = parseKey(key);
@@ -85,11 +86,8 @@ function evaluate(reports: HarnessReport[], previous: AlertState, now: Date) {
       }
       const crossed = THRESHOLDS.filter((t) => usedPct >= t).at(-1) ?? 0;
       next[key] = Math.max(notified, crossed);
-      if (crossed > notified) {
-        const recorded = report.status !== "stale" ? undefined
-          : report.dataAsOf ? `recorded ${formatAge(now.getTime() - report.dataAsOf.getTime())} ago`
-          : report.staleAge ? `recorded ${report.staleAge} ago` : "old data";
-        alerts.push(formatAlert(report.name, usedPct, window.resetsAt, now, recorded));
+      if (crossed && crossed > notified) {
+        alerts.push(formatAlert(report.name, kind, crossed, { ...window, usedPct }, now));
         pending.push({ key, notified });
       }
     }
@@ -127,25 +125,43 @@ export async function deliverAlerts(
   return next;
 }
 
-/**
- * Title "▲ Claude Code", body "Claude Code at 82% · resets in 2h 10m". A
- * stale reading says how old it is ("Claude Code at 96% · recorded 3d ago ·
- * resets in 6d 10h"). The reset part appears only when the source reports a
- * future reset.
- */
+/** Design §4.7. Keep the reason sentences in sync with Forecast.reason in Swift. */
 export function formatAlert(
-  name: string, usedPct: number, resetsAt: Date | undefined, now: Date, recorded?: string,
+  name: string, kind: LimitKind, threshold: typeof THRESHOLDS[number],
+  { usedPct, resetsAt, pace }: Pick<QuotaWindow, "resetsAt" | "pace"> & { usedPct: number },
+  now: Date,
 ): Alert {
-  const untilReset = resetsAt ? resetsAt.getTime() - now.getTime() : NaN;
-  const parts = [
-    `${name} at ${formatPct(usedPct)}`,
-    recorded,
-    untilReset > 0 ? `resets in ${formatDuration(untilReset)}` : undefined,
-  ];
-  return {
-    title: `${GLYPHS[stateForPct(usedPct)]} ${name}`,
-    body: parts.filter((p) => p !== undefined).join(" · "),
-  };
+  const limit = kind === "fiveHour" ? "5-hour limit" : "weekly limit";
+  const untilReset = resetsAt ? resetsAt.getTime() - now.getTime() : 0;
+  const reset = untilReset > 0 ? `Resets in ${formatDuration(untilReset)}.` : "";
+  if (usedPct >= 100) return { title: `${name}: ${limit} reached`, body: reset };
+
+  const pct = formatPct(usedPct);
+  let reason: string;
+  if (!pace) {
+    reason = `Already at ${pct}`;
+  } else if (pace.basis !== "pace") {
+    reason = `Too early to project a pace. Already at ${pct}`;
+  } else if (pace.runsOutAt) {
+    reason = `At this pace it runs out in ~${formatDuration(pace.runsOutAt.getTime() - now.getTime())}`;
+  } else if ((pace.projectedPct ?? 0) >= 100) {
+    reason = "At this pace it runs out before reset";
+  } else {
+    const byReset = Math.min(99, Math.max(0, Math.round(pace.projectedPct ?? usedPct)));
+    reason = `At this pace ~${byReset}% by reset`;
+  }
+
+  if (pace?.pending) {
+    const lead = pace.pending === "runsOut" ? "Pace picked up" : "Pace slowed";
+    reason = `${lead}: ${reason[0]!.toLowerCase()}${reason.slice(1)}`;
+    if (pace.pending === "lasts" && pace.confirmedRunsOutAt) {
+      const untilRunOut = pace.confirmedRunsOutAt.getTime() - now.getTime();
+      reason += untilRunOut <= 0 ? " (earlier run-out estimate has passed)"
+        : ` (was running out in ~${formatDuration(untilRunOut)})`;
+    }
+  }
+
+  return { title: `${name}: ${threshold}% of ${limit} used`, body: reset ? `${reason}. ${reset}` : `${reason}.` };
 }
 
 export function stateFile(): string {

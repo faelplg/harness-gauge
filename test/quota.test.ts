@@ -918,35 +918,29 @@ describe("cursor", () => {
     }
   });
 
-  test("keeps capped Extra in the headline and alerts but excludes Credits", () => {
+  test("keeps capped Extra in the headline and excludes Credits", () => {
     const parsed = parseCursor({ summary: { individualUsage: {
       plan: { enabled: true, totalPercentUsed: 30 },
       onDemand: { enabled: true, limit: 1000, used: 990 },
     } }, period: {}, grants: { grants: [{ ...grant, remainingCents: 0 }] }, now });
     const report: HarnessReport = { ...parsed, harness: "cursor", name: "Cursor", short: "CU" };
     expect(worstPct(report)).toBe(99);
-    expect(evaluateAlerts([report], {}).alerts.map(a => a.body)).toEqual(["Cursor at 99%"]);
     const onlyExtra = { ...report, windows: report.windows.filter(w => w.id !== "plan") };
     expect(worstPct(onlyExtra)).toBe(99);
     const onlyCredits = { ...report, windows: report.windows.filter(w => w.id === "credits") };
     expect(worstPct(onlyCredits)).toBeUndefined();
-    expect(evaluateAlerts([onlyCredits], {}).alerts).toEqual([]);
-    expect(evaluateAlerts([{ ...report, windows: [{ id: "extra", label: "Extra", usedPct: null }] }], {}).alerts).toEqual([]);
-    expect(evaluateAlerts([{ ...report, windows: [{ id: "plan", label: "Plan", usedPct: 96 }] }], {}).alerts).toHaveLength(1);
   });
 
-  test("keeps capped Extra threshold alerts and cycle deduplication", () => {
+  test("capped Cursor Extra stays out of v1 alert state", () => {
     const report = (used: number): HarnessReport => ({
       ...parseCursor({ summary: { individualUsage: {
         onDemand: { enabled: true, limit: 1000, used },
       } }, period: {} }), harness: "cursor", name: "Cursor", short: "CU",
     });
-    const first = evaluateAlerts([report(800)], {});
     expect(worstPct(report(800))).toBe(80);
-    expect(first.alerts.map(a => a.body)).toEqual(["Cursor at 80%"]);
-    const repeated = evaluateAlerts([report(900)], first.next);
-    expect(repeated.alerts).toEqual([]);
-    expect(evaluateAlerts([report(950)], repeated.next).alerts.map(a => a.body)).toEqual(["Cursor at 95%"]);
+    for (const used of [800, 900, 950]) {
+      expect(evaluateAlerts([report(used)], {})).toEqual({ alerts: [], next: {} });
+    }
     expect(worstPct({ ...report(0), windows: [{ id: "extra", label: "Extra", usedPct: null }] })).toBeUndefined();
   });
 
@@ -1117,14 +1111,14 @@ describe("alerts", () => {
     name: "Claude Code",
     short: "CC",
     status: "ok",
-    windows: [{ id: "five_hour", label: "5h", usedPct, resetsAt }],
+    windows: [{ id: "five_hour", label: "5h", windowMinutes: 300, usedPct, resetsAt }],
   });
 
   const at = new Date("2026-10-10T03:20:00Z");
 
   test("notifies once per threshold per window and re-arms on a new window", () => {
     const first = evaluateAlerts([report(82)], {}, at);
-    expect(first.alerts).toEqual([{ title: "▲ Claude Code", body: "Claude Code at 82% · resets in 2h 10m" }]);
+    expect(first.alerts).toEqual([{ title: "Claude Code: 80% of 5-hour limit used", body: "Already at 82%. Resets in 2h 10m." }]);
 
     // The next evaluation of the same window repeats nothing, even with reset jitter.
     expect(evaluateAlerts([report(82)], first.next, at).alerts).toEqual([]);
@@ -1132,50 +1126,37 @@ describe("alerts", () => {
     expect(jittered.alerts).toEqual([]);
 
     const critical = evaluateAlerts([report(96)], jittered.next, at);
-    expect(critical.alerts).toEqual([{ title: "■ Claude Code", body: "Claude Code at 96% · resets in 2h 10m" }]);
+    expect(critical.alerts).toEqual([{ title: "Claude Code: 95% of 5-hour limit used", body: "Already at 96%. Resets in 2h 10m." }]);
     expect(evaluateAlerts([report(99)], critical.next, at).alerts).toEqual([]);
 
     const nextWindow = evaluateAlerts([report(81, new Date("2026-10-10T10:30:00Z"))], critical.next, at);
-    expect(nextWindow.alerts.map((a) => a.title)).toEqual(["▲ Claude Code"]);
+    expect(nextWindow.alerts.map((a) => a.title)).toEqual(["Claude Code: 80% of 5-hour limit used"]);
   });
 
   test("leaves the reset out when the source has no reset time", () => {
-    const noReset: HarnessReport = { ...report(80), windows: [{ id: "five_hour", label: "5h", usedPct: 80 }] };
-    expect(evaluateAlerts([noReset], {}, at).alerts).toEqual([{ title: "▲ Claude Code", body: "Claude Code at 80%" }]);
+    const noReset: HarnessReport = { ...report(80), windows: [{ id: "five_hour", label: "5h", windowMinutes: 300, usedPct: 80 }] };
+    expect(evaluateAlerts([noReset], {}, at).alerts).toEqual([{ title: "Claude Code: 80% of 5-hour limit used", body: "Already at 80%." }]);
   });
 
   test("alerts at 80 and 95 but not at 79", () => {
     const titles = (pct: number) => evaluateAlerts([report(pct)], {}, at).alerts.map((a) => a.title);
     expect(titles(79)).toEqual([]);
     expect(titles(79.9)).toEqual([]);
-    expect(titles(80)).toEqual(["▲ Claude Code"]);
-    expect(titles(94.9)).toEqual(["▲ Claude Code"]);
-    expect(titles(95)).toEqual(["■ Claude Code"]);
+    expect(titles(80)).toEqual(["Claude Code: 80% of 5-hour limit used"]);
+    expect(titles(94.9)).toEqual(["Claude Code: 80% of 5-hour limit used"]);
+    expect(titles(95)).toEqual(["Claude Code: 95% of 5-hour limit used"]);
   });
 
-  test("notifies once when a stale weekly reading crossed 95%", () => {
-    const stale: HarnessReport = {
-      ...report(96),
-      status: "stale",
-      windows: [{ id: "seven_day", label: "Week", usedPct: 96, resetsAt: new Date("2026-10-16T14:00:00Z") }],
-    };
-    const first = evaluateAlerts([stale], {}, at);
-    expect(first.alerts).toEqual([{ title: "■ Claude Code", body: "Claude Code at 96% · old data · resets in 6d 10h" }]);
-    expect(evaluateAlerts([stale], first.next, at).alerts).toEqual([]);
-  });
+  test.each(["stale", "invalid"] as const)("%s readings preserve sent state and leave fresh crossings due", async (status) => {
+    const first = evaluateAlerts([report(82)], {}, at);
+    const sent: Alert[] = [];
+    const send = async (alert: Alert) => { sent.push(alert); return true; };
+    const saved = await deliverAlerts([{ ...report(96), status }], first.next, at, send);
+    expect(sent).toEqual([]);
+    expect(saved).toEqual(first.next);
 
-  test("a stale alert says how old the reading is", () => {
-    const stale = (over: Partial<HarnessReport>): HarnessReport => ({
-      ...report(96), status: "stale",
-      windows: [{ id: "seven_day", label: "Week", usedPct: 96, resetsAt: new Date("2026-10-16T13:20:00Z") }],
-      ...over,
-    });
-    const body = (r: HarnessReport) => evaluateAlerts([r], {}, at).alerts.map((a) => a.body);
-    expect(body(stale({ dataAsOf: new Date("2026-10-07T03:20:00Z"), staleAge: "3d" })))
-      .toEqual(["Claude Code at 96% · recorded 3d ago · resets in 6d 10h"]);
-    expect(body(stale({ staleAge: "5h" }))).toEqual(["Claude Code at 96% · recorded 5h ago · resets in 6d 10h"]);
-    expect(body(stale({ dataAsOf: new Date("2026-10-07T03:20:00Z"), windows: [{ id: "seven_day", label: "Week", usedPct: 96 }] })))
-      .toEqual(["Claude Code at 96% · recorded 3d ago"]);
+    await deliverAlerts([report(96)], saved, at, send);
+    expect(sent.map((alert) => alert.title)).toEqual(["Claude Code: 95% of 5-hour limit used"]);
   });
 
   test("a stale 96% reading whose window already reset sends no alert", () => {
@@ -1212,21 +1193,49 @@ describe("alerts", () => {
     expect(first.alerts).toHaveLength(1);
     expect(Object.keys(first.next)).toEqual([`claude:five_hour:t${Date.parse("2026-10-10T05:30:00Z")}`]);
     const adjacent = evaluateAlerts([report(82, new Date("2026-10-10T05:40:00Z"))], first.next, at);
-    expect(adjacent.alerts.map((a) => a.title)).toEqual(["▲ Claude Code"]);
+    expect(adjacent.alerts.map((a) => a.title)).toEqual(["Claude Code: 80% of 5-hour limit used"]);
     // Jitter within two minutes is still the same window.
     const jittered = evaluateAlerts([report(83, new Date("2026-10-10T05:41:59Z"))], adjacent.next, at);
     expect(jittered.alerts).toEqual([]);
   });
 
-  test("reads alert state written with the old keys", () => {
-    const old = { "claude:five_hour:2986017": 80 }; // Math.round(05:30:00.112Z / 10 min), as written before
-    expect(evaluateAlerts([report(85)], old, at).alerts).toEqual([]);
-    expect(evaluateAlerts([report(96)], old, at).alerts.map((a) => a.title)).toEqual(["■ Claude Code"]);
-    expect(evaluateAlerts([report(85, new Date("2026-10-10T05:40:00.112Z"))], old, at).alerts).toHaveLength(1);
+  test("loads old alerts.json and only delivers thresholds still due after upgrade", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "quota-pill-alerts-upgrade-"));
+    try {
+      const path = join(dir, "alerts.json");
+      // A legacy rounded reset key, plus the later timestamp and no-reset formats.
+      await writeFile(path, JSON.stringify({
+        "claude:five_hour:2986017": 80,
+        "claude:seven_day:t1792166400000": 95,
+        "claude:spend_limit:none": 95,
+      }));
+      const previous = await loadState(path);
+      const weekly = {
+        id: "seven_day", label: "Week", windowMinutes: 10080,
+        usedPct: 100, resetsAt: new Date(1792166400000),
+      };
+      const spend = { id: "spend_limit", label: "Spend limit", usedPct: 100 };
+      const reports = (pct: number): HarnessReport[] => [{
+        ...report(pct), windows: [...report(pct).windows, weekly, spend],
+      }];
+      const sent: Alert[] = [];
+      const send = async (alert: Alert) => { sent.push(alert); return true; };
+      const same = await deliverAlerts(reports(85), previous, at, send);
+      expect(sent).toEqual([]);
+      const updated = await deliverAlerts(reports(96), same, at, send);
+      expect(sent.map((alert) => alert.title)).toEqual(["Claude Code: 95% of 5-hour limit used"]);
+      await saveState(updated, path);
+      await deliverAlerts(reports(96), await loadState(path), at, send);
+      expect(sent).toHaveLength(1);
+      expect(evaluateAlerts([report(85, new Date("2026-10-10T05:40:00.112Z"))], previous, at).alerts)
+        .toHaveLength(1);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   test("a window missing from a good report keeps its history until it resets", () => {
-    const week = { id: "seven_day", label: "Week", usedPct: 10, resetsAt: new Date("2026-10-16T14:00:00Z") };
+    const week = { id: "seven_day", label: "Week", windowMinutes: 10080, usedPct: 10, resetsAt: new Date("2026-10-16T14:00:00Z") };
     const both: HarnessReport = { ...report(82), windows: [...report(82).windows, week] };
     const first = evaluateAlerts([both], {}, at);
     expect(first.alerts).toHaveLength(1);
@@ -1243,18 +1252,87 @@ describe("alerts", () => {
     const quiet = evaluateAlerts([report(79)], {}, at);
     expect(quiet.alerts).toEqual([]);
     const jump = evaluateAlerts([report(96)], quiet.next, at);
-    expect(jump.alerts).toEqual([{ title: "■ Claude Code", body: "Claude Code at 96% · resets in 2h 10m" }]);
+    expect(jump.alerts).toEqual([{ title: "Claude Code: 95% of 5-hour limit used", body: "Already at 96%. Resets in 2h 10m." }]);
     expect(evaluateAlerts([report(97)], jump.next, at).alerts).toEqual([]);
+    expect(evaluateAlerts([report(82)], jump.next, at).alerts).toEqual([]);
   });
 
-  test("Codex alerts name Codex", () => {
+  test("a jump from 90 to 100 uses the 95% slot", async () => {
+    const initial = evaluateAlerts([report(90)], {}, at);
+    const sent: Alert[] = [];
+    const send = async (alert: Alert) => { sent.push(alert); return true; };
+    const next = await deliverAlerts([report(100)], initial.next, at, send);
+    expect(sent).toEqual([{ title: "Claude Code: 5-hour limit reached", body: "Resets in 2h 10m." }]);
+
+    const corrected = await deliverAlerts([report(96)], next, at, send);
+    await deliverAlerts([report(100)], corrected, at, send);
+    expect(sent).toHaveLength(1);
+  });
+
+  test.each([82, 96, 100])("unsupported windows at %i percent do not send or consume a crossing", async (pct) => {
+    const claudeReport: HarnessReport = {
+      ...report(pct),
+      ...parseClaude({ capturedAt: at.toISOString(), rateLimits: [
+        { kind: "spend_limit", percentUsed: pct },
+      ] } as Parameters<typeof parseClaude>[0], at),
+    };
+    const codexReport: HarnessReport = {
+      harness: "codex", name: "Codex", short: "CX",
+      ...parseCodex({ timestamp: at, rateLimits: {
+        primary: { used_percent: pct, window_minutes: 60 },
+        secondary: { used_percent: pct },
+      } }, at),
+    };
+    const sent: Alert[] = [];
+    const send = async (alert: Alert) => { sent.push(alert); return true; };
+    const state = await deliverAlerts([claudeReport, codexReport], {}, at, send);
+    expect(sent).toEqual([]);
+    expect(state).toEqual({});
+
+    // The same slot now has a known, supported length and can cross normally.
+    const known: HarnessReport = { ...codexReport, windows: [
+      { ...codexReport.windows[1]!, windowMinutes: 10080 },
+    ] };
+    await deliverAlerts([known], state, at, send);
+    expect(sent).toHaveLength(1);
+  });
+
+  test("excludes credits and windows without usage even at a supported duration", () => {
+    const current = report(96);
+    const window = current.windows[0]!;
+    const windows = [
+      { ...window, id: "credits", creditBalance: true },
+      { ...window, usedPct: null },
+    ];
+    expect(evaluateAlerts([{ ...current, windows }], {}, at)).toEqual({ alerts: [], next: {} });
+  });
+
+  test("Codex primary 5-hour and secondary weekly each alert once", () => {
     const codex: HarnessReport = {
-      harness: "codex", name: "Codex", short: "CX", status: "ok",
-      windows: [{ id: "primary", label: "5h", usedPct: 81, resetsAt: new Date("2026-10-10T03:45:00Z") }],
+      harness: "codex", name: "Codex", short: "CX",
+      ...parseCodex({ timestamp: at, rateLimits: {
+        primary: { used_percent: 81, window_minutes: 300, resets_at: at.getTime() / 1000 + 25 * 60 },
+        secondary: { used_percent: 96, window_minutes: 10080 },
+      } }, at),
     };
     const first = evaluateAlerts([codex], {}, at);
-    expect(first.alerts).toEqual([{ title: "▲ Codex", body: "Codex at 81% · resets in 25m" }]);
+    expect(first.alerts).toEqual([
+      { title: "Codex: 80% of 5-hour limit used", body: "Already at 81%. Resets in 25m." },
+      { title: "Codex: 95% of weekly limit used", body: "Already at 96%." },
+    ]);
     expect(evaluateAlerts([codex], first.next, at).alerts).toEqual([]);
+  });
+
+  test("Codex weekly-only primary uses the weekly limit title", () => {
+    const codex: HarnessReport = {
+      harness: "codex", name: "Codex", short: "CX",
+      ...parseCodex({ timestamp: at, rateLimits: {
+        primary: { used_percent: 82, window_minutes: 10080 },
+      } }, at),
+    };
+    expect(evaluateAlerts([codex], {}, at).alerts).toEqual([
+      { title: "Codex: 80% of weekly limit used", body: "Already at 82%." },
+    ]);
   });
 
   test("a threshold counts as notified only when the notification was delivered", async () => {
@@ -1266,12 +1344,12 @@ describe("alerts", () => {
     expect(thrown).toEqual({});
 
     const ok = await deliverAlerts([report(82)], failed, at, async (a) => (sent.push(a), true));
-    expect(sent.map((a) => a.title)).toEqual(["▲ Claude Code"]);
+    expect(sent.map((a) => a.title)).toEqual(["Claude Code: 80% of 5-hour limit used"]);
     // A failed critical keeps the earlier warn record, so only the critical is retried.
     const failedCritical = await deliverAlerts([report(96)], ok, at, failing);
     expect(failedCritical).toEqual(ok);
     await deliverAlerts([report(96)], failedCritical, at, async (a) => (sent.push(a), true));
-    expect(sent.map((a) => a.title)).toEqual(["▲ Claude Code", "■ Claude Code"]);
+    expect(sent.map((a) => a.title)).toEqual(["Claude Code: 80% of 5-hour limit used", "Claude Code: 95% of 5-hour limit used"]);
   });
 
   test("saves alert state atomically, leaving no temp files", async () => {
@@ -1321,7 +1399,7 @@ describe("alerts", () => {
       expect(inner).toBe("held");
       // Once released, the next run takes the lock and sends.
       await withAlertLock(pass, lock);
-      expect(sent.map((a) => a.title)).toEqual(["▲ Claude Code"]);
+      expect(sent.map((a) => a.title)).toEqual(["Claude Code: 80% of 5-hour limit used"]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -1366,7 +1444,7 @@ describe("alerts", () => {
       await writeFile(marker, "dead");
       const old = new Date(Date.now() - 2 * 60_000);
       await utimes(marker, old, old);
-      const snapshot = { ...report(82), windows: [{ id: "five_hour", label: "5h", usedPct: 82 }] };
+      const snapshot = { ...report(82), windows: [{ id: "five_hour", label: "5h", windowMinutes: 300, usedPct: 82 }] };
 
       const worker = `
         import { mock } from "bun:test";
@@ -1430,7 +1508,7 @@ describe("alerts", () => {
         { code: 0, errors: "" }, { code: 0, errors: "" },
       ]);
       expect(results.map(({ output }) => JSON.parse(output)).filter(Boolean)).toEqual([
-        { sent: ["▲ Claude Code"] },
+        { sent: ["Claude Code: 80% of 5-hour limit used"] },
       ]);
       expect(await loadState(join(cache, "alerts.json"))).toEqual({ "claude:five_hour:none": 80 });
       expect(await Bun.file(marker).text()).toBe("dead");

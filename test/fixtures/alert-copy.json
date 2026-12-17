@@ -1,0 +1,796 @@
+{
+  "now": "2026-12-17T12:00:00Z",
+  "cases": [
+    {
+      "name": "run-out-time",
+      "report": {
+        "harness": "claude",
+        "name": "Claude Code",
+        "short": "CC",
+        "status": "ok",
+        "dataAsOf": "2026-12-17T12:00:00Z",
+        "windows": [{
+          "id": "five_hour",
+          "label": "5h",
+          "windowMinutes": 300,
+          "usedPct": 82,
+          "resetsAt": "2026-12-17T14:10:00Z",
+          "pace": {
+            "state": "runsOut",
+            "basis": "pace",
+            "projectedPct": 112.4,
+            "runsOutAt": "2026-12-17T13:17:30Z",
+            "confirmedRunsOutAt": null,
+            "pending": null
+          }
+        }]
+      },
+      "panel": "At this pace it runs out in ~1h 17m · resets in 2h 10m",
+      "notification": {
+        "title": "Claude Code: 80% of 5-hour limit used",
+        "body": "At this pace it runs out in ~1h 17m. Resets in 2h 10m."
+      }
+    },
+    {
+      "name": "run-out-time-without-reset",
+      "report": {
+        "harness": "codex",
+        "name": "Codex",
+        "short": "CX",
+        "status": "ok",
+        "dataAsOf": "2026-12-17T12:00:00Z",
+        "windows": [{
+          "id": "secondary",
+          "label": "Week",
+          "windowMinutes": 10080,
+          "usedPct": 96,
+          "resetsAt": null,
+          "pace": {
+            "state": "runsOut",
+            "basis": "pace",
+            "projectedPct": 112.4,
+            "runsOutAt": "2026-12-17T13:17:30Z",
+            "confirmedRunsOutAt": null,
+            "pending": null
+          }
+        }]
+      },
+      "panel": "At this pace it runs out in ~1h 17m · reset time unknown",
+      "notification": {
+        "title": "Codex: 95% of weekly limit used",
+        "body": "At this pace it runs out in ~1h 17m."
+      }
+    },
+    {
+      "name": "lasts",
+      "report": {
+        "harness": "codex",
+        "name": "Codex",
+        "short": "CX",
+        "status": "ok",
+        "dataAsOf": "2026-12-17T12:00:00Z",
+        "windows": [{
+          "id": "primary",
+          "label": "5h",
+          "windowMinutes": 300,
+          "usedPct": 82,
+          "resetsAt": "2026-12-17T14:10:00Z",
+          "pace": {
+            "state": "lasts",
+            "basis": "pace",
+            "projectedPct": 91.5,
+            "runsOutAt": null,
+            "confirmedRunsOutAt": null,
+            "pending": null
+          }
+        }]
+      },
+      "panel": "At this pace ~92% by reset · resets in 2h 10m",
+      "notification": {
+        "title": "Codex: 80% of 5-hour limit used",
+        "body": "At this pace ~92% by reset. Resets in 2h 10m."
+      }
+    },
+    {
+      "name": "lasts-without-reset",
+      "report": {
+        "harness": "claude",
+        "name": "Claude Code",
+        "short": "CC",
+        "status": "ok",
+        "dataAsOf": "2026-12-17T12:00:00Z",
+        "windows": [{
+          "id": "seven_day",
+          "label": "Week",
+          "windowMinutes": 10080,
+          "usedPct": 82,
+          "resetsAt": null,
+          "pace": {
+            "state": "lasts",
+            "basis": "pace",
+            "projectedPct": 91.5,
+            "runsOutAt": null,
+            "confirmedRunsOutAt": null,
+            "pending": null
+          }
+        }]
+      },
+      "panel": "At this pace ~92% by reset · reset time unknown",
+      "notification": {
+        "title": "Claude Code: 80% of weekly limit used",
+        "body": "At this pace ~92% by reset."
+      }
+    },
+    {
+      "name": "early",
+      "report": {
+        "harness": "claude",
+        "name": "Claude Code",
+        "short": "CC",
+        "status": "ok",
+        "dataAsOf": "2026-12-17T12:00:00Z",
+        "windows": [{
+          "id": "seven_day",
+          "label": "Week",
+          "windowMinutes": 10080,
+          "usedPct": 82,
+          "resetsAt": "2026-12-17T14:10:00Z",
+          "pace": {
+            "state": "runsOut",
+            "basis": "early",
+            "projectedPct": null,
+            "runsOutAt": null,
+            "confirmedRunsOutAt": null,
+            "pending": null
+          }
+        }]
+      },
+      "panel": "Too early to project a pace · already at 82% · resets in 2h 10m",
+      "notification": {
+        "title": "Claude Code: 80% of weekly limit used",
+        "body": "Too early to project a pace. Already at 82%. Resets in 2h 10m."
+      }
+    },
+    {
+      "name": "early-without-reset",
+      "report": {
+        "harness": "codex",
+        "name": "Codex",
+        "short": "CX",
+        "status": "ok",
+        "dataAsOf": "2026-12-17T12:00:00Z",
+        "windows": [{
+          "id": "primary",
+          "label": "5h",
+          "windowMinutes": 300,
+          "usedPct": 96,
+          "resetsAt": null,
+          "pace": {
+            "state": "runsOut",
+            "basis": "early",
+            "projectedPct": null,
+            "runsOutAt": null,
+            "confirmedRunsOutAt": null,
+            "pending": null
+          }
+        }]
+      },
+      "panel": "Too early to project a pace · already at 96% · reset time unknown",
+      "notification": {
+        "title": "Codex: 95% of 5-hour limit used",
+        "body": "Too early to project a pace. Already at 96%."
+      }
+    },
+    {
+      "name": "pending-speedup",
+      "report": {
+        "harness": "codex",
+        "name": "Codex",
+        "short": "CX",
+        "status": "ok",
+        "dataAsOf": "2026-12-17T12:00:00Z",
+        "windows": [{
+          "id": "secondary",
+          "label": "Week",
+          "windowMinutes": 10080,
+          "usedPct": 82,
+          "resetsAt": "2026-12-17T14:10:00Z",
+          "pace": {
+            "state": "lasts",
+            "basis": "pace",
+            "projectedPct": 141,
+            "runsOutAt": "2026-12-17T12:40:00Z",
+            "confirmedRunsOutAt": null,
+            "pending": "runsOut"
+          }
+        }]
+      },
+      "panel": "Pace picked up: at this pace it runs out in ~40m · resets in 2h 10m. Glyph changes if the next reading agrees.",
+      "notification": {
+        "title": "Codex: 80% of weekly limit used",
+        "body": "Pace picked up: at this pace it runs out in ~40m. Resets in 2h 10m."
+      }
+    },
+    {
+      "name": "pending-speedup-without-reset",
+      "report": {
+        "harness": "claude",
+        "name": "Claude Code",
+        "short": "CC",
+        "status": "ok",
+        "dataAsOf": "2026-12-17T12:00:00Z",
+        "windows": [{
+          "id": "five_hour",
+          "label": "5h",
+          "windowMinutes": 300,
+          "usedPct": 96,
+          "resetsAt": null,
+          "pace": {
+            "state": "lasts",
+            "basis": "pace",
+            "projectedPct": 141,
+            "runsOutAt": "2026-12-17T12:40:00Z",
+            "confirmedRunsOutAt": null,
+            "pending": "runsOut"
+          }
+        }]
+      },
+      "panel": "Pace picked up: at this pace it runs out in ~40m · reset time unknown. Glyph changes if the next reading agrees.",
+      "notification": {
+        "title": "Claude Code: 95% of 5-hour limit used",
+        "body": "Pace picked up: at this pace it runs out in ~40m."
+      }
+    },
+    {
+      "name": "pending-slowdown",
+      "report": {
+        "harness": "claude",
+        "name": "Claude Code",
+        "short": "CC",
+        "status": "ok",
+        "dataAsOf": "2026-12-17T12:00:00Z",
+        "windows": [{
+          "id": "five_hour",
+          "label": "5h",
+          "windowMinutes": 300,
+          "usedPct": 82,
+          "resetsAt": "2026-12-17T14:10:00Z",
+          "pace": {
+            "state": "runsOut",
+            "basis": "pace",
+            "projectedPct": 88,
+            "runsOutAt": null,
+            "confirmedRunsOutAt": "2026-12-17T13:05:00Z",
+            "pending": "lasts"
+          }
+        }]
+      },
+      "panel": "Pace slowed: at this pace ~88% by reset (was running out in ~1h 05m) · resets in 2h 10m. Glyph changes if the next reading agrees.",
+      "notification": {
+        "title": "Claude Code: 80% of 5-hour limit used",
+        "body": "Pace slowed: at this pace ~88% by reset (was running out in ~1h 05m). Resets in 2h 10m."
+      }
+    },
+    {
+      "name": "pending-slowdown-without-reset",
+      "report": {
+        "harness": "codex",
+        "name": "Codex",
+        "short": "CX",
+        "status": "ok",
+        "dataAsOf": "2026-12-17T12:00:00Z",
+        "windows": [{
+          "id": "secondary",
+          "label": "Week",
+          "windowMinutes": 10080,
+          "usedPct": 82,
+          "resetsAt": null,
+          "pace": {
+            "state": "runsOut",
+            "basis": "pace",
+            "projectedPct": 88,
+            "runsOutAt": null,
+            "confirmedRunsOutAt": "2026-12-17T13:05:00Z",
+            "pending": "lasts"
+          }
+        }]
+      },
+      "panel": "Pace slowed: at this pace ~88% by reset (was running out in ~1h 05m) · reset time unknown. Glyph changes if the next reading agrees.",
+      "notification": {
+        "title": "Codex: 80% of weekly limit used",
+        "body": "Pace slowed: at this pace ~88% by reset (was running out in ~1h 05m)."
+      }
+    },
+    {
+      "name": "pending-slowdown-past-estimate",
+      "report": {
+        "harness": "codex",
+        "name": "Codex",
+        "short": "CX",
+        "status": "ok",
+        "dataAsOf": "2026-12-17T12:00:00Z",
+        "windows": [{
+          "id": "primary",
+          "label": "5h",
+          "windowMinutes": 300,
+          "usedPct": 82,
+          "resetsAt": "2026-12-17T14:10:00Z",
+          "pace": {
+            "state": "runsOut",
+            "basis": "pace",
+            "projectedPct": 88,
+            "runsOutAt": null,
+            "confirmedRunsOutAt": "2026-12-17T11:59:00Z",
+            "pending": "lasts"
+          }
+        }]
+      },
+      "panel": "Pace slowed: at this pace ~88% by reset (earlier run-out estimate has passed) · resets in 2h 10m. Glyph changes if the next reading agrees.",
+      "notification": {
+        "title": "Codex: 80% of 5-hour limit used",
+        "body": "Pace slowed: at this pace ~88% by reset (earlier run-out estimate has passed). Resets in 2h 10m."
+      }
+    },
+    {
+      "name": "pending-slowdown-past-estimate-without-reset",
+      "report": {
+        "harness": "claude",
+        "name": "Claude Code",
+        "short": "CC",
+        "status": "ok",
+        "dataAsOf": "2026-12-17T12:00:00Z",
+        "windows": [{
+          "id": "seven_day",
+          "label": "Week",
+          "windowMinutes": 10080,
+          "usedPct": 82,
+          "resetsAt": null,
+          "pace": {
+            "state": "runsOut",
+            "basis": "pace",
+            "projectedPct": 88,
+            "runsOutAt": null,
+            "confirmedRunsOutAt": "2026-12-17T11:59:00Z",
+            "pending": "lasts"
+          }
+        }]
+      },
+      "panel": "Pace slowed: at this pace ~88% by reset (earlier run-out estimate has passed) · reset time unknown. Glyph changes if the next reading agrees.",
+      "notification": {
+        "title": "Claude Code: 80% of weekly limit used",
+        "body": "Pace slowed: at this pace ~88% by reset (earlier run-out estimate has passed)."
+      }
+    },
+    {
+      "name": "run-out-no-estimate",
+      "report": {
+        "harness": "claude",
+        "name": "Claude Code",
+        "short": "CC",
+        "status": "ok",
+        "dataAsOf": "2026-12-17T12:00:00Z",
+        "windows": [{
+          "id": "seven_day",
+          "label": "Week",
+          "windowMinutes": 10080,
+          "usedPct": 96,
+          "resetsAt": "2026-12-17T14:10:00Z",
+          "pace": {
+            "state": "runsOut",
+            "basis": "pace",
+            "projectedPct": 120,
+            "runsOutAt": null,
+            "confirmedRunsOutAt": null,
+            "pending": null
+          }
+        }]
+      },
+      "panel": "At this pace it runs out before reset · resets in 2h 10m",
+      "notification": {
+        "title": "Claude Code: 95% of weekly limit used",
+        "body": "At this pace it runs out before reset. Resets in 2h 10m."
+      }
+    },
+    {
+      "name": "run-out-no-estimate-without-reset",
+      "report": {
+        "harness": "codex",
+        "name": "Codex",
+        "short": "CX",
+        "status": "ok",
+        "dataAsOf": "2026-12-17T12:00:00Z",
+        "windows": [{
+          "id": "primary",
+          "label": "5h",
+          "windowMinutes": 300,
+          "usedPct": 96,
+          "resetsAt": null,
+          "pace": {
+            "state": "runsOut",
+            "basis": "pace",
+            "projectedPct": 120,
+            "runsOutAt": null,
+            "confirmedRunsOutAt": null,
+            "pending": null
+          }
+        }]
+      },
+      "panel": "At this pace it runs out before reset · reset time unknown",
+      "notification": {
+        "title": "Codex: 95% of 5-hour limit used",
+        "body": "At this pace it runs out before reset."
+      }
+    },
+    {
+      "name": "no-forecast",
+      "report": {
+        "harness": "codex",
+        "name": "Codex",
+        "short": "CX",
+        "status": "ok",
+        "dataAsOf": "2026-12-17T12:00:00Z",
+        "windows": [{
+          "id": "secondary",
+          "label": "Week",
+          "windowMinutes": 10080,
+          "usedPct": 82,
+          "resetsAt": "2026-12-17T14:10:00Z",
+          "pace": null
+        }]
+      },
+      "panel": "Already at 82% · resets in 2h 10m",
+      "notification": {
+        "title": "Codex: 80% of weekly limit used",
+        "body": "Already at 82%. Resets in 2h 10m."
+      }
+    },
+    {
+      "name": "no-forecast-without-reset",
+      "report": {
+        "harness": "claude",
+        "name": "Claude Code",
+        "short": "CC",
+        "status": "ok",
+        "dataAsOf": "2026-12-17T12:00:00Z",
+        "windows": [{
+          "id": "five_hour",
+          "label": "5h",
+          "windowMinutes": 300,
+          "usedPct": 82,
+          "resetsAt": null,
+          "pace": null
+        }]
+      },
+      "panel": "Already at 82% · reset time unknown",
+      "notification": {
+        "title": "Claude Code: 80% of 5-hour limit used",
+        "body": "Already at 82%."
+      }
+    },
+    {
+      "name": "claude-five-hour-reached",
+      "report": {
+        "harness": "claude",
+        "name": "Claude Code",
+        "short": "CC",
+        "status": "ok",
+        "dataAsOf": "2026-12-17T12:00:00Z",
+        "windows": [{
+          "id": "five_hour",
+          "label": "5h",
+          "windowMinutes": 300,
+          "usedPct": 100,
+          "resetsAt": "2026-12-17T14:10:00Z",
+          "pace": {
+            "state": "reached",
+            "basis": "limit",
+            "projectedPct": null,
+            "runsOutAt": null,
+            "confirmedRunsOutAt": null,
+            "pending": null
+          }
+        }]
+      },
+      "panel": "Limit reached · resets in 2h 10m",
+      "notification": {
+        "title": "Claude Code: 5-hour limit reached",
+        "body": "Resets in 2h 10m."
+      }
+    },
+    {
+      "name": "claude-five-hour-reached-without-reset",
+      "report": {
+        "harness": "claude",
+        "name": "Claude Code",
+        "short": "CC",
+        "status": "ok",
+        "dataAsOf": "2026-12-17T12:00:00Z",
+        "windows": [{
+          "id": "five_hour",
+          "label": "5h",
+          "windowMinutes": 300,
+          "usedPct": 100,
+          "resetsAt": null,
+          "pace": null
+        }]
+      },
+      "panel": "Limit reached · reset time unknown",
+      "notification": {
+        "title": "Claude Code: 5-hour limit reached",
+        "body": ""
+      }
+    },
+    {
+      "name": "claude-weekly-reached",
+      "report": {
+        "harness": "claude",
+        "name": "Claude Code",
+        "short": "CC",
+        "status": "ok",
+        "dataAsOf": "2026-12-17T12:00:00Z",
+        "windows": [{
+          "id": "seven_day",
+          "label": "Week",
+          "windowMinutes": 10080,
+          "usedPct": 100,
+          "resetsAt": "2026-12-17T14:10:00Z",
+          "pace": {
+            "state": "reached",
+            "basis": "limit",
+            "projectedPct": null,
+            "runsOutAt": null,
+            "confirmedRunsOutAt": null,
+            "pending": null
+          }
+        }]
+      },
+      "panel": "Limit reached · resets in 2h 10m",
+      "notification": {
+        "title": "Claude Code: weekly limit reached",
+        "body": "Resets in 2h 10m."
+      }
+    },
+    {
+      "name": "claude-weekly-reached-without-reset",
+      "report": {
+        "harness": "claude",
+        "name": "Claude Code",
+        "short": "CC",
+        "status": "ok",
+        "dataAsOf": "2026-12-17T12:00:00Z",
+        "windows": [{
+          "id": "seven_day",
+          "label": "Week",
+          "windowMinutes": 10080,
+          "usedPct": 100,
+          "resetsAt": null,
+          "pace": null
+        }]
+      },
+      "panel": "Limit reached · reset time unknown",
+      "notification": {
+        "title": "Claude Code: weekly limit reached",
+        "body": ""
+      }
+    },
+    {
+      "name": "codex-five-hour-reached",
+      "report": {
+        "harness": "codex",
+        "name": "Codex",
+        "short": "CX",
+        "status": "ok",
+        "dataAsOf": "2026-12-17T12:00:00Z",
+        "windows": [{
+          "id": "primary",
+          "label": "5h",
+          "windowMinutes": 300,
+          "usedPct": 100,
+          "resetsAt": "2026-12-17T14:10:00Z",
+          "pace": {
+            "state": "reached",
+            "basis": "limit",
+            "projectedPct": null,
+            "runsOutAt": null,
+            "confirmedRunsOutAt": null,
+            "pending": null
+          }
+        }]
+      },
+      "panel": "Limit reached · resets in 2h 10m",
+      "notification": {
+        "title": "Codex: 5-hour limit reached",
+        "body": "Resets in 2h 10m."
+      }
+    },
+    {
+      "name": "codex-five-hour-reached-without-reset",
+      "report": {
+        "harness": "codex",
+        "name": "Codex",
+        "short": "CX",
+        "status": "ok",
+        "dataAsOf": "2026-12-17T12:00:00Z",
+        "windows": [{
+          "id": "primary",
+          "label": "5h",
+          "windowMinutes": 300,
+          "usedPct": 100,
+          "resetsAt": null,
+          "pace": null
+        }]
+      },
+      "panel": "Limit reached · reset time unknown",
+      "notification": {
+        "title": "Codex: 5-hour limit reached",
+        "body": ""
+      }
+    },
+    {
+      "name": "codex-weekly-reached",
+      "report": {
+        "harness": "codex",
+        "name": "Codex",
+        "short": "CX",
+        "status": "ok",
+        "dataAsOf": "2026-12-17T12:00:00Z",
+        "windows": [{
+          "id": "secondary",
+          "label": "Week",
+          "windowMinutes": 10080,
+          "usedPct": 100,
+          "resetsAt": "2026-12-17T14:10:00Z",
+          "pace": {
+            "state": "reached",
+            "basis": "limit",
+            "projectedPct": null,
+            "runsOutAt": null,
+            "confirmedRunsOutAt": null,
+            "pending": null
+          }
+        }]
+      },
+      "panel": "Limit reached · resets in 2h 10m",
+      "notification": {
+        "title": "Codex: weekly limit reached",
+        "body": "Resets in 2h 10m."
+      }
+    },
+    {
+      "name": "codex-weekly-reached-without-reset",
+      "report": {
+        "harness": "codex",
+        "name": "Codex",
+        "short": "CX",
+        "status": "ok",
+        "dataAsOf": "2026-12-17T12:00:00Z",
+        "windows": [{
+          "id": "secondary",
+          "label": "Week",
+          "windowMinutes": 10080,
+          "usedPct": 100,
+          "resetsAt": null,
+          "pace": null
+        }]
+      },
+      "panel": "Limit reached · reset time unknown",
+      "notification": {
+        "title": "Codex: weekly limit reached",
+        "body": ""
+      }
+    },
+    {
+      "name": "weekly-run-out-with-day-reset",
+      "report": {
+        "harness": "codex",
+        "name": "Codex",
+        "short": "CX",
+        "status": "ok",
+        "dataAsOf": "2026-12-17T12:00:00Z",
+        "windows": [{
+          "id": "secondary",
+          "label": "Week",
+          "windowMinutes": 10080,
+          "usedPct": 96,
+          "resetsAt": "2026-12-18T16:00:00Z",
+          "pace": {
+            "state": "runsOut",
+            "basis": "pace",
+            "projectedPct": 117,
+            "runsOutAt": "2026-12-17T18:00:00Z",
+            "confirmedRunsOutAt": null,
+            "pending": null
+          }
+        }]
+      },
+      "panel": "At this pace it runs out in ~6h 00m · resets in 1d 4h",
+      "notification": {
+        "title": "Codex: 95% of weekly limit used",
+        "body": "At this pace it runs out in ~6h 00m. Resets in 1d 4h."
+      }
+    },
+    {
+      "name": "lasts-with-whole-day-reset",
+      "report": {
+        "harness": "claude",
+        "name": "Claude Code",
+        "short": "CC",
+        "status": "ok",
+        "dataAsOf": "2026-12-17T12:00:00Z",
+        "windows": [{
+          "id": "seven_day",
+          "label": "Week",
+          "windowMinutes": 10080,
+          "usedPct": 95,
+          "resetsAt": "2026-12-18T12:00:00Z",
+          "pace": {
+            "state": "lasts",
+            "basis": "pace",
+            "projectedPct": 99.6,
+            "runsOutAt": null,
+            "confirmedRunsOutAt": null,
+            "pending": null
+          }
+        }]
+      },
+      "panel": "At this pace ~99% by reset · resets in 1d",
+      "notification": {
+        "title": "Claude Code: 95% of weekly limit used",
+        "body": "At this pace ~99% by reset. Resets in 1d."
+      }
+    },
+    {
+      "name": "past-reset",
+      "report": {
+        "harness": "claude",
+        "name": "Claude Code",
+        "short": "CC",
+        "status": "ok",
+        "dataAsOf": "2026-12-17T12:00:00Z",
+        "windows": [{
+          "id": "five_hour",
+          "label": "5h",
+          "windowMinutes": 300,
+          "usedPct": 82,
+          "resetsAt": "2026-12-17T11:59:00Z",
+          "pace": null
+        }]
+      },
+      "panel": "Already at 82% · resets in 0m",
+      "notification": {
+        "title": "Claude Code: 80% of 5-hour limit used",
+        "body": "Already at 82%."
+      }
+    },
+    {
+      "name": "pending-slowdown-without-earlier-estimate",
+      "report": {
+        "harness": "codex",
+        "name": "Codex",
+        "short": "CX",
+        "status": "ok",
+        "dataAsOf": "2026-12-17T12:00:00Z",
+        "windows": [{
+          "id": "primary",
+          "label": "5h",
+          "windowMinutes": 300,
+          "usedPct": 82,
+          "resetsAt": "2026-12-17T14:10:00Z",
+          "pace": {
+            "state": "runsOut",
+            "basis": "pace",
+            "projectedPct": 88,
+            "runsOutAt": null,
+            "confirmedRunsOutAt": null,
+            "pending": "lasts"
+          }
+        }]
+      },
+      "panel": "Pace slowed: at this pace ~88% by reset · resets in 2h 10m. Glyph changes if the next reading agrees.",
+      "notification": {
+        "title": "Codex: 80% of 5-hour limit used",
+        "body": "Pace slowed: at this pace ~88% by reset. Resets in 2h 10m."
+      }
+    }
+  ]
+}
