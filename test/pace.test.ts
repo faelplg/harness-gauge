@@ -123,7 +123,7 @@ describe("AC-G5 hysteresis through the saved history (collectWithPace)", () => {
   let dir: string;
   let historyPath: string;
   beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), "qp-pace-"));
+    dir = await mkdtemp(join(tmpdir(), "hg-pace-"));
     historyPath = join(dir, "history.json");
   });
   afterEach(() => rm(dir, { recursive: true, force: true }));
@@ -199,7 +199,7 @@ describe("collector pace", () => {
   });
 
   test("each full run adds a reading and the latest one gets the pace", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "qp-pace-"));
+    const dir = await mkdtemp(join(tmpdir(), "hg-pace-"));
     try {
       const historyPath = join(dir, "history.json");
       let last: HarnessReport[] = [];

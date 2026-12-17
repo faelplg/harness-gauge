@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import { platform, tmpdir } from "node:os";
 import { join } from "node:path";
-import { snapshotPath } from "../plugins/quota-pill/hooks/snapshot.ts";
+import { snapshotPath } from "../plugins/harness-gauge/hooks/snapshot.ts";
 import { Database } from "bun:sqlite";
 import { parseAntigravity } from "../src/adapters/antigravity.ts";
 import { parseClaude } from "../src/adapters/claude.ts";
@@ -64,7 +64,7 @@ describe("freshness", () => {
 
 describe("claude", () => {
   test("marks a three-day-old snapshot stale even before the window resets", async () => {
-    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    const home = await mkdtemp(join(tmpdir(), "harness-gauge-home-"));
     try {
       const time = Date.now();
       const capturedAt = new Date(time - 72 * HOUR_MS).toISOString();
@@ -89,7 +89,7 @@ describe("claude", () => {
     [29, "ok", undefined],
     [31, "stale", "31m"],
   ] as const)("reports a %i-minute-old snapshot as %s (old after more than 30 minutes)", async (ageMinutes, status, staleAge) => {
-    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    const home = await mkdtemp(join(tmpdir(), "harness-gauge-home-"));
     try {
       const time = Date.now();
       await Bun.write(snapshotPath(home), JSON.stringify({
@@ -108,7 +108,7 @@ describe("claude", () => {
     ["a string", { percentUsed: "91" }],
     ["missing", {}],
   ])("reports an invalid reading when the usage percentage is %s", async (_, usage) => {
-    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    const home = await mkdtemp(join(tmpdir(), "harness-gauge-home-"));
     try {
       const time = Date.now();
       await Bun.write(snapshotPath(home), JSON.stringify({
@@ -126,7 +126,7 @@ describe("claude", () => {
   });
 
   test.each([-1, -0.5])("reports an invalid reading for a negative usage percentage (%p), never 0%", async (percentUsed) => {
-    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    const home = await mkdtemp(join(tmpdir(), "harness-gauge-home-"));
     try {
       const time = Date.now();
       await Bun.write(snapshotPath(home), JSON.stringify({
@@ -152,7 +152,7 @@ describe("claude", () => {
     ["only whitespace", { kind: "   " }],
     ["not a string", { kind: 5 }],
   ])("reports an invalid reading when a limit's kind is %s, instead of dropping that limit", async (_, kind) => {
-    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    const home = await mkdtemp(join(tmpdir(), "harness-gauge-home-"));
     try {
       const time = Date.now();
       const resetsAt = new Date(time + HOUR_MS);
@@ -171,7 +171,7 @@ describe("claude", () => {
   });
 
   test("reports an invalid reading when the snapshot time cannot be read", async () => {
-    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    const home = await mkdtemp(join(tmpdir(), "harness-gauge-home-"));
     try {
       await Bun.write(snapshotPath(home), JSON.stringify({
         capturedAt: "not a time",
@@ -223,7 +223,7 @@ describe("claude", () => {
   });
 
   test("the collector reads the snapshot under HOME and explains an empty one", async () => {
-    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    const home = await mkdtemp(join(tmpdir(), "harness-gauge-home-"));
     const collect = () => collectSnapshot(home, "claude");
     const write = (rateLimits: unknown[]) =>
       Bun.write(snapshotPath(home), JSON.stringify({ capturedAt: new Date().toISOString(), rateLimits }));
@@ -329,7 +329,7 @@ describe("copilot", () => {
     ["legacy requests", false, "usage/summary"],
   ] as const) {
     test(`requests the current UTC billing month for ${model}`, async () => {
-      const directory = await mkdtemp(join(tmpdir(), "quota-pill-copilot-"));
+      const directory = await mkdtemp(join(tmpdir(), "harness-gauge-copilot-"));
       const calls = join(directory, "gh-calls");
       const quota = {
         ...user({ ...overage, token_based_billing: tokenBasedBilling }),
@@ -344,7 +344,7 @@ describe("copilot", () => {
       }] };
       try {
         await writeFile(join(directory, "gh"), String.raw`#!/bin/sh
-printf '%s\n' "$@" >> "$QUOTA_PILL_GH_CALLS"
+printf '%s\n' "$@" >> "$HARNESS_GAUGE_GH_CALLS"
 if [ "$2" = /copilot_internal/user ]; then
   printf '%s\n' '${JSON.stringify(quota)}'
 else
@@ -356,7 +356,7 @@ fi
           console.log(JSON.stringify(await copilot.collect(new Date("2027-01-01T00:15:00Z"), {})));
         `], {
           cwd: join(import.meta.dir, ".."),
-          env: { PATH: directory, QUOTA_PILL_GH_CALLS: calls, TZ: "America/Los_Angeles" },
+          env: { PATH: directory, HARNESS_GAUGE_GH_CALLS: calls, TZ: "America/Los_Angeles" },
           stdout: "pipe",
           stderr: "pipe",
         });
@@ -462,7 +462,7 @@ describe("codex", () => {
     JSON.stringify({ timestamp: ts, type: "event_msg", payload: { type: "token_count", rate_limits: rateLimits } });
 
   test("marks a two-day-old session snapshot stale even before the window resets", async () => {
-    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    const home = await mkdtemp(join(tmpdir(), "harness-gauge-home-"));
     try {
       const time = Date.now();
       const timestamp = new Date(time - 48 * HOUR_MS);
@@ -490,7 +490,7 @@ describe("codex", () => {
     ["null", null],
     ["missing", undefined],
   ])("reports an invalid reading when the usage percentage is %s", async (_, usedPercent) => {
-    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    const home = await mkdtemp(join(tmpdir(), "harness-gauge-home-"));
     try {
       const path = join(home, ".codex", "sessions", "session.jsonl");
       await Bun.write(path, event(new Date().toISOString(), {
@@ -503,7 +503,7 @@ describe("codex", () => {
   });
 
   test.each([-1, -0.5])("reports an invalid reading for a negative usage percentage (%p), never 0%", async (usedPercent) => {
-    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    const home = await mkdtemp(join(tmpdir(), "harness-gauge-home-"));
     try {
       const path = join(home, ".codex", "sessions", "session.jsonl");
       await Bun.write(path, event(new Date().toISOString(), {
@@ -595,7 +595,7 @@ describe("codex", () => {
   );
 
   test("a malformed Codex window length makes Codex invalid and leaves the Claude Code reading intact in the JSON", async () => {
-    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    const home = await mkdtemp(join(tmpdir(), "harness-gauge-home-"));
     try {
       const time = Date.now();
       await Bun.write(snapshotPath(home), JSON.stringify({
@@ -627,7 +627,7 @@ describe("codex", () => {
     [29, "ok", undefined],
     [31, "stale", "31m"],
   ] as const)("reports a %i-minute-old session as %s (old after more than 30 minutes)", async (ageMinutes, status, staleAge) => {
-    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    const home = await mkdtemp(join(tmpdir(), "harness-gauge-home-"));
     try {
       const time = Date.now();
       const timestamp = new Date(time - ageMinutes * 60_000);
@@ -1065,11 +1065,11 @@ describe("cursor", () => {
   });
 
   test("reads the IDE access token from state.vscdb", async () => {
-    const home = await mkdtemp(join(tmpdir(), "quota-pill-cursor-home-"));
+    const home = await mkdtemp(join(tmpdir(), "harness-gauge-cursor-home-"));
     const token = jwtFor("github|user_01TEST");
     // CI often sets XDG_CONFIG_HOME; an overridden home must still win on Linux.
     const prevXdg = process.env.XDG_CONFIG_HOME;
-    process.env.XDG_CONFIG_HOME = join(tmpdir(), "quota-pill-xdg-elsewhere");
+    process.env.XDG_CONFIG_HOME = join(tmpdir(), "harness-gauge-xdg-elsewhere");
     try {
       // Match ideStatePaths: Darwin → Application Support; else → home/.config
       // (XDG_CONFIG_HOME is ignored when `home` is overridden).
@@ -1265,7 +1265,7 @@ describe("alerts", () => {
   });
 
   test("loads old alerts.json and only delivers thresholds still due after upgrade", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "quota-pill-alerts-upgrade-"));
+    const dir = await mkdtemp(join(tmpdir(), "harness-gauge-alerts-upgrade-"));
     try {
       const path = join(dir, "alerts.json");
       // A legacy rounded reset key, plus the later timestamp and no-reset formats.
@@ -1461,7 +1461,7 @@ describe("alerts", () => {
   });
 
   test("saves alert state atomically, leaving no temp files", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "quota-pill-alerts-"));
+    const dir = await mkdtemp(join(tmpdir(), "harness-gauge-alerts-"));
     try {
       const path = join(dir, "alerts.json");
       await saveState({ "claude:five_hour:1": 80 }, path);
@@ -1474,7 +1474,7 @@ describe("alerts", () => {
   });
 
   test.each(["--only", "--no-alerts"])("%s skips the alert database and state", async (option) => {
-    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    const home = await mkdtemp(join(tmpdir(), "harness-gauge-home-"));
     try {
       const cache = join(home, "cache");
       const args = option === "--only" ? [option, "codex"] : [option];
@@ -1485,14 +1485,14 @@ describe("alerts", () => {
       });
       await new Response(child.stdout).text();
       expect(await child.exited).toBe(0);
-      expect(await readdir(join(cache, "quota-pill")).catch(() => [])).toEqual([]);
+      expect(await readdir(join(cache, "harness-gauge")).catch(() => [])).toEqual([]);
     } finally {
       await rm(home, { recursive: true, force: true });
     }
   });
 
   test("a run skips its alerts while another run holds the lock", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "quota-pill-alerts-"));
+    const dir = await mkdtemp(join(tmpdir(), "harness-gauge-alerts-"));
     try {
       const lock = join(dir, "alerts.lock.sqlite");
       const sent: Alert[] = [];
@@ -1514,7 +1514,7 @@ describe("alerts", () => {
   });
 
   test("releases the alert lock when delivery throws", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "quota-pill-alerts-error-"));
+    const dir = await mkdtemp(join(tmpdir(), "harness-gauge-alerts-error-"));
     try {
       const lock = join(dir, "alerts.lock.sqlite");
       await expect(withAlertLock(async () => { throw new Error("delivery failed"); }, lock))
@@ -1526,7 +1526,7 @@ describe("alerts", () => {
   });
 
   test("releases the alert lock when its owner is killed during delivery", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "quota-pill-alerts-exit-"));
+    const dir = await mkdtemp(join(tmpdir(), "harness-gauge-alerts-exit-"));
     try {
       const lock = join(dir, "alerts.lock.sqlite");
       const child = Bun.spawn([process.execPath, "--eval", `
@@ -1544,9 +1544,9 @@ describe("alerts", () => {
   });
 
   test.each([1, 2, 3])("only one contender sends with a stale alert marker (round %i)", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "quota-pill-alerts-race-"));
+    const dir = await mkdtemp(join(tmpdir(), "harness-gauge-alerts-race-"));
     try {
-      const cache = join(dir, "quota-pill");
+      const cache = join(dir, "harness-gauge");
       await mkdir(cache);
       const marker = join(cache, "alerts.json.lock");
       await writeFile(marker, "dead");
@@ -1559,7 +1559,7 @@ describe("alerts", () => {
         import * as fs from "node:fs/promises";
         import { join } from "node:path";
         const [dir, role] = process.argv.slice(1);
-        const marker = join(dir, "quota-pill", "alerts.json.lock");
+        const marker = join(dir, "harness-gauge", "alerts.json.lock");
         const signal = (name) => Bun.write(join(dir, name), "");
         async function waitFor(...names) {
           const deadline = Date.now() + 15000;

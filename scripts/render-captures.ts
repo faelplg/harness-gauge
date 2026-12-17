@@ -42,7 +42,7 @@ const build = ["swift", "build", "--package-path", join(root, "app"), ...scratch
 if ((await Bun.spawn(build, { stdout: "inherit", stderr: "inherit" }).exited) !== 0) process.exit(1);
 const binPath = (await new Response(Bun.spawn([...build, "--show-bin-path"], { stdout: "pipe" }).stdout).text()).trim();
 
-const render = Bun.spawn([join(binPath, "QuotaPill"), "--render-captures", outDir, "--fixture", fixture], {
+const render = Bun.spawn([join(binPath, "HarnessGauge"), "--render-captures", outDir, "--fixture", fixture], {
   stdout: "inherit",
   stderr: "inherit",
 });

@@ -28,7 +28,7 @@ describe("states", () => {
 
 describe("terminal output", () => {
   test("with NO_COLOR=1 the CLI output and usage errors carry no ANSI escapes", async () => {
-    const home = await mkdtemp(join(tmpdir(), "quota-pill-nocolor-"));
+    const home = await mkdtemp(join(tmpdir(), "harness-gauge-nocolor-"));
     try {
       const env = { ...Bun.env, HOME: home, CODEX_HOME: join(home, ".codex"), XDG_CACHE_HOME: join(home, "cache"), NO_COLOR: "1" };
       const run = async (args: string[]) => {
@@ -54,8 +54,8 @@ describe("terminal output", () => {
 });
 
 describe("v1 scope", () => {
-  test("the default collection covers only Claude Code and Codex, in pill order", async () => {
-    const home = await mkdtemp(join(tmpdir(), "quota-pill-scope-"));
+  test("the default collection covers only Claude Code and Codex, in menu bar order", async () => {
+    const home = await mkdtemp(join(tmpdir(), "harness-gauge-scope-"));
     try {
       const child = Bun.spawn([process.execPath, "src/cli.ts", "--no-alerts"], {
         cwd: join(import.meta.dir, ".."),

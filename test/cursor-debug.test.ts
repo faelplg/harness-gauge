@@ -77,7 +77,7 @@ async function collect(debug: string, scenario = "ok") {
     for (const count of counts.values()) assert.equal(count, 1);
     process.stdout.write(JSON.stringify(report));
   `], {
-    env: { ...process.env, QUOTA_PILL_DEBUG: debug },
+    env: { ...process.env, HARNESS_GAUGE_DEBUG: debug },
     stdout: "pipe", stderr: "pipe",
   });
   const [stdout, stderr, code] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
@@ -91,8 +91,8 @@ async function collect(debug: string, scenario = "ok") {
 
 function diagnostics(stderr: string) {
   return stderr.trim().split("\n").map(line => {
-    expect(line).toStartWith("[quota-pill:cursor] ");
-    return JSON.parse(line.slice("[quota-pill:cursor] ".length));
+    expect(line).toStartWith("[harness-gauge:cursor] ");
+    return JSON.parse(line.slice("[harness-gauge:cursor] ".length));
   });
 }
 

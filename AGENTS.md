@@ -19,8 +19,8 @@ Safe commands: `bun test`, `bun run typecheck`,
 `swift build -c release --package-path app`.
 Only in CI or with network: `bun install --frozen-lockfile`,
 `claude plugin validate .`, `claude plugin test`.
-Never without a request: `bun start`, `bun run install-pill`,
-`bun run uninstall-pill`.
+Never without a request: `bun start`, `bun run install-gauge`,
+`bun run uninstall-gauge`.
 
 Project rules are in the README (Development and Contributing): do not commit
 the LaunchAgent, caches, credentials or build output; a new harness is an

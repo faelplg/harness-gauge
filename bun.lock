@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "lab-ai-usage-quota",
+      "name": "harness-gauge",
       "devDependencies": {
         "@types/bun": "latest",
         "typescript": "^7",

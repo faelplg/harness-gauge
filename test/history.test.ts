@@ -30,7 +30,7 @@ const record = (history: History, reports: HarnessReport[]) => recordReadings(hi
 let dir: string;
 let path: string;
 beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), "qp-history-"));
+  dir = await mkdtemp(join(tmpdir(), "hg-history-"));
   path = join(dir, "history.json");
 });
 afterEach(() => rm(dir, { recursive: true, force: true }));
@@ -319,7 +319,7 @@ describe("file", () => {
   }, 30_000);
 
   test.each([150, 100.5])("end to end: a Codex %p%% is shown clamped, gets no pace and stays out of the saved history", async (pct) => {
-    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    const home = await mkdtemp(join(tmpdir(), "harness-gauge-home-"));
     try {
       const time = Date.now();
       const resetsAt = Math.floor((time + 3_600_000) / 1000);
@@ -342,7 +342,7 @@ describe("file", () => {
       expect(primary).toMatchObject({ usedPct: 100, pctOutOfRange: true });
       expect(primary!.pace).toBeUndefined();
       expect(secondary!.pace).toMatchObject({ state: "lasts", basis: "early" });
-      const saved = JSON.parse(await readFile(join(home, "cache", "quota-pill", "history.json"), "utf8"));
+      const saved = JSON.parse(await readFile(join(home, "cache", "harness-gauge", "history.json"), "utf8"));
       expect(Object.keys(saved)).toEqual(["codex:secondary"]);
     } finally {
       await rm(home, { recursive: true, force: true });
@@ -350,7 +350,7 @@ describe("file", () => {
   });
 
   test("M1: a history that cannot be written still gives the report, its pace and the CLI's JSON", async () => {
-    const home = await mkdtemp(join(tmpdir(), "quota-pill-home-"));
+    const home = await mkdtemp(join(tmpdir(), "harness-gauge-home-"));
     try {
       const time = Date.now();
       await Bun.write(join(home, ".codex", "sessions", "session.jsonl"), JSON.stringify({
@@ -358,7 +358,7 @@ describe("file", () => {
         payload: { type: "token_count", rate_limits: { primary: { used_percent: 12, window_minutes: 300, resets_at: Math.floor((time + 3_600_000) / 1000) } } },
       }) + "\n");
       // The history path is a directory: the lock works, but the file can be neither read nor replaced.
-      await mkdir(join(home, "cache", "quota-pill", "history.json", "blocker"), { recursive: true });
+      await mkdir(join(home, "cache", "harness-gauge", "history.json", "blocker"), { recursive: true });
       const child = Bun.spawn([process.execPath, "src/cli.ts", "--no-alerts"], {
         cwd: root,
         env: { ...Bun.env, HOME: home, CODEX_HOME: join(home, ".codex"), XDG_CACHE_HOME: join(home, "cache") },

@@ -33,11 +33,11 @@ jobs:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
       - run: bunx "$CLAUDE_CODE" plugin validate .
-      - run: bunx "$CLAUDE_CODE" plugin validate plugins/quota-pill
+      - run: bunx "$CLAUDE_CODE" plugin validate plugins/harness-gauge
       - run: bunx "$CLAUDE_CODE" plugin test
-        working-directory: plugins/quota-pill
+        working-directory: plugins/harness-gauge
 
-  pill:
+  gauge:
     strategy:
       fail-fast: false
       matrix:
@@ -53,6 +53,6 @@ jobs:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
-      - run: bun test test/install-pill.test.ts test/package-homebrew.test.ts
+      - run: bun test test/install-gauge.test.ts test/package-homebrew.test.ts
       - run: swift build -c release --package-path app
       - run: swift test --package-path app

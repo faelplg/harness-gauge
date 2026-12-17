@@ -1,0 +1,4 @@
+{
+  "description": "Writes Claude Code's rate-limit windows to the Harness Gauge cache",
+  "modules": ["./register.ts"]
+}

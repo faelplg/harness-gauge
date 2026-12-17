@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { snapshotPath, type RateLimitSnapshot } from "../../plugins/quota-pill/hooks/snapshot.ts";
+import { snapshotPath, type RateLimitSnapshot } from "../../plugins/harness-gauge/hooks/snapshot.ts";
 import { readJson } from "../cache.ts";
 import { clampPct, InvalidReadingError, invalidReading, pctInRange, UnavailableError, type Adapter, type QuotaWindow } from "../types.ts";
 
@@ -59,7 +59,7 @@ export function parseClaude(snapshot: RateLimitSnapshot, now: Date) {
 }
 
 /**
- * Reads the windows the quota-pill Claude Code plugin records from the
+ * Reads the windows the harness-gauge Claude Code plugin records from the
  * session's own measurements, so no credential or private endpoint is involved.
  */
 export const claude: Adapter = {
@@ -70,7 +70,7 @@ export const claude: Adapter = {
     const snapshot = await readJson<RateLimitSnapshot>(snapshotPath(homedir()));
     if (!snapshot) {
       throw new UnavailableError(
-        "No Claude Code usage recorded yet. Install the Harness Gauge plugin (quota-pill@quota-pill) in Claude Code, then send a message.",
+        "No Claude Code usage recorded yet. Install the Harness Gauge plugin (harness-gauge@harness-gauge) in Claude Code, then send a message.",
       );
     }
     if (!snapshot.rateLimits?.length) {

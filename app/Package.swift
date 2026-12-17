@@ -2,10 +2,10 @@
 import PackageDescription
 
 let package = Package(
-    name: "QuotaPill",
+    name: "HarnessGauge",
     platforms: [.macOS(.v15)],
     targets: [
-        .executableTarget(name: "QuotaPill", path: "Sources/QuotaPill"),
-        .testTarget(name: "QuotaPillTests", dependencies: ["QuotaPill"], path: "Tests/QuotaPillTests"),
+        .executableTarget(name: "HarnessGauge", path: "Sources/HarnessGauge"),
+        .testTarget(name: "HarnessGaugeTests", dependencies: ["HarnessGauge"], path: "Tests/HarnessGaugeTests"),
     ]
 )

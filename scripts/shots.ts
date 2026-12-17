@@ -23,9 +23,9 @@ const usage = "Usage: bun run shots <PR> <SHA> [outDir]";
 
 export interface ShotsArgs { pr: number; sha: string; outDir: string }
 
-/** The default folder: ~/.local/share/tecbot/ux-shots/quota-pill/pr-<N>/<sha>/. */
+/** The default folder: ~/.local/share/tecbot/ux-shots/harness-gauge/pr-<N>/<sha>/. */
 export function defaultOutDir(home: string, pr: number, sha: string): string {
-  return join(home, ".local", "share", "tecbot", "ux-shots", "quota-pill", `pr-${pr}`, sha);
+  return join(home, ".local", "share", "tecbot", "ux-shots", "harness-gauge", `pr-${pr}`, sha);
 }
 
 export function parseShotsArgs(args: string[], home: string): ShotsArgs {
@@ -131,7 +131,7 @@ async function output(cmd: string[], cwd: string): Promise<string> {
 async function buildBinary(root: string): Promise<string> {
   const build = ["swift", "build", "--package-path", join(root, "app")];
   if ((await Bun.spawn(build, { stdout: "inherit", stderr: "inherit" }).exited) !== 0) throw new Error("swift build failed");
-  return join(await output([...build, "--show-bin-path"], root), "QuotaPill");
+  return join(await output([...build, "--show-bin-path"], root), "HarnessGauge");
 }
 
 /** Renders the shots of this checkout into `outDir` and checks the result. */
@@ -147,7 +147,7 @@ export async function shots({ pr, sha, outDir }: ShotsArgs, build = buildBinary)
   const binary = await build(root);
 
   const { now, scenarios, notification } = await import("./capture-fixtures.ts");
-  const scratch = await mkdtemp(join(tmpdir(), "quota-pill-shots-"));
+  const scratch = await mkdtemp(join(tmpdir(), "harness-gauge-shots-"));
   try {
     const fixture = join(scratch, "fixture.json");
     await Bun.write(fixture, JSON.stringify({ now, scenarios, notification }));

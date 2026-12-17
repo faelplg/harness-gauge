@@ -154,7 +154,7 @@ function readTokenFromDb(dbPath: string): string | undefined {
 export async function readIdeAccessToken(home = homedir()): Promise<string | undefined> {
   for (const path of ideStatePaths(home)) {
     if (!(await Bun.file(path).exists())) continue;
-    const dir = await mkdtemp(join(tmpdir(), "quota-pill-cursor-"));
+    const dir = await mkdtemp(join(tmpdir(), "harness-gauge-cursor-"));
     const copy = join(dir, "state.vscdb");
     try {
       await copyFile(path, copy);
@@ -488,13 +488,13 @@ async function fetchSupplemental<T>(
   init: RequestInit,
   outcome: (value: T) => string,
 ): Promise<T> {
-  const debug = process.env.QUOTA_PILL_DEBUG === "1";
+  const debug = process.env.HARNESS_GAUGE_DEBUG === "1";
   let status: number | undefined;
   let httpError = false;
   const diagnose = (result: () => string, error: string | null) => {
     if (!debug) return;
     try {
-      process.stderr.write(`[quota-pill:cursor] ${JSON.stringify({
+      process.stderr.write(`[harness-gauge:cursor] ${JSON.stringify({
         request, status: status ?? null, errorClass: error, outcome: result(),
       })}\n`);
     } catch {

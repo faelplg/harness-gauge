@@ -15,7 +15,6 @@ const formulaProbe = `
 class Formula
   def self.desc(*); end
   def self.homepage(*); end
-  def self.url(*); end
   def self.version(*); end
   def self.license(*); end
   def self.head(*); end
@@ -77,11 +76,11 @@ function run(command: string[], options?: { cwd?: string; env?: Record<string, s
 
 async function installPackage(directory: string, opt: string, version: string) {
   const prefix = join(directory, "Cellar", "harness-gauge", version);
-  const binary = join(directory, `QuotaPill-${version}`);
+  const binary = join(directory, `HarnessGauge-${version}`);
   await writeFile(binary, `#!/bin/sh
 printf 'app ${version}\\n'
-if [ -n "$QUOTA_PILL_ROOT" ]; then
-  exec "$QUOTA_PILL_ROOT/libexec/bun" "$QUOTA_PILL_ROOT/src/cli.ts" --only claude
+if [ -n "$HARNESS_GAUGE_ROOT" ]; then
+  exec "$HARNESS_GAUGE_ROOT/libexec/bun" "$HARNESS_GAUGE_ROOT/src/cli.ts" --only claude
 fi
 `, { mode: 0o755 });
   run([process.execPath, join(repo, "scripts/package-homebrew.ts"), prefix, opt, version, binary, process.execPath], {
@@ -91,7 +90,7 @@ fi
 }
 
 async function withPackage(check: (paths: { directory: string; prefix: string; opt: string }) => Promise<void>) {
-  const directory = await mkdtemp(join(tmpdir(), "quota-pill-package-"));
+  const directory = await mkdtemp(join(tmpdir(), "harness-gauge-package-"));
   try {
     const opt = join(directory, "opt & tools' paths", "harness-gauge");
     const prefix = await installPackage(directory, opt, "0.1.1");
@@ -113,7 +112,7 @@ function collectorEnv(directory: string) {
 
 async function writeClaudeSnapshot(home: string) {
   const now = Date.now();
-  const cache = join(home, "Library", "Caches", "quota-pill");
+  const cache = join(home, "Library", "Caches", "harness-gauge");
   await mkdir(cache, { recursive: true });
   await writeFile(join(cache, "claude-rate-limits.json"), JSON.stringify({
     capturedAt: new Date(now).toISOString(),
@@ -200,9 +199,9 @@ macTest("packages the menu bar app and LaunchAgent under the prefix", async () =
   await withPackage(async ({ prefix, opt }) => {
     const contents = "Harness Gauge.app/Contents";
     expect(readPlist(join(prefix, contents, "Info.plist"))).toMatchObject({
-      CFBundleIdentifier: "org.quota-pill.app",
+      CFBundleIdentifier: "org.harness-gauge.app",
       CFBundleName: "Harness Gauge",
-      CFBundleExecutable: "QuotaPill",
+      CFBundleExecutable: "HarnessGauge",
       CFBundlePackageType: "APPL",
       CFBundleShortVersionString: "0.1.1",
       CFBundleVersion: "0.1.1",
@@ -212,13 +211,13 @@ macTest("packages the menu bar app and LaunchAgent under the prefix", async () =
     const agent = readPlist(join(prefix, agentFile));
     expect(agent).toMatchObject({
       Label: label,
-      EnvironmentVariables: { QUOTA_PILL_ROOT: opt },
+      EnvironmentVariables: { HARNESS_GAUGE_ROOT: opt },
       RunAtLoad: true,
       KeepAlive: { SuccessfulExit: false },
       LimitLoadToSessionType: "Aqua",
       ProcessType: "Interactive",
     });
-    expect(agent.ProgramArguments).toEqual([join(opt, contents, "MacOS", "QuotaPill")]);
+    expect(agent.ProgramArguments).toEqual([join(opt, contents, "MacOS", "HarnessGauge")]);
     expect(run(agent.ProgramArguments, { env: {} })).toBe("app 0.1.1\n");
     expect(await readlink(join(prefix, "libexec/bun"))).toBe(resolve(process.execPath));
   });
@@ -228,7 +227,7 @@ macTest("the Swift collector runs the packaged CLI using the LaunchAgent root", 
   await withPackage(async ({ directory, prefix }) => {
     const probe = join(directory, "collector-probe");
     const main = join(directory, "main.swift");
-    const sources = join(repo, "app/Sources/QuotaPill");
+    const sources = join(repo, "app/Sources/HarnessGauge");
     // The probe lives outside the keg, so walking up from the executable cannot find the collector.
     // The app always runs the full collector; the probe checks the Claude Code report.
     await writeFile(main, `let reports = try await Collector.collect()
@@ -259,7 +258,7 @@ exec "$TEST_REAL_BUN" "$@"
       env: { ...env, ...agent.EnvironmentVariables, TEST_BUN_MARKER: marker, TEST_REAL_BUN: process.execPath },
     });
     expect(output).toBe("claude 42.0\n");
-    expect(await readFile(marker, "utf8")).toBe(join(agent.EnvironmentVariables.QUOTA_PILL_ROOT, "src/cli.ts") + "\n");
+    expect(await readFile(marker, "utf8")).toBe(join(agent.EnvironmentVariables.HARNESS_GAUGE_ROOT, "src/cli.ts") + "\n");
   });
 }, 120_000);
 
@@ -284,7 +283,7 @@ macTest("the bundled full refresh writes history and SQLite locks outside the re
       expect({ code: result.exitCode, stderr: result.stderr.toString() }).toEqual({ code: 0, stderr: "" });
       expect(JSON.parse(result.stdout.toString()).map((report: { harness: string }) => report.harness))
         .toEqual(["claude", "codex"]);
-      const cache = join(env.XDG_CACHE_HOME, "quota-pill");
+      const cache = join(env.XDG_CACHE_HOME, "harness-gauge");
       expect(await Bun.file(join(cache, "history.json")).json()).toMatchObject({
         "claude:five_hour": { readings: [{ pct: 42 }] },
         "codex:primary": { readings: [{ pct: 27 }] },

@@ -1,4 +1,4 @@
-/** Warn and critical thresholds, in %. Mirrored by GaugeState in app/Sources/QuotaPill/Gauge.swift. */
+/** Warn and critical thresholds, in %. Mirrored by GaugeState in app/Sources/HarnessGauge/Gauge.swift. */
 export const THRESHOLDS = [80, 95] as const;
 
 /**
@@ -23,7 +23,7 @@ export function formatPct(pct: number): string {
   return `${Math.floor(pct)}%`;
 }
 
-/** Compact age, as the pill shows it: "now", "3m", "2h", "3d". */
+/** Compact age, as the app shows it: "now", "3m", "2h", "3d". */
 export function formatAge(ms: number): string {
   const minutes = Math.floor(Math.max(0, ms) / 60_000);
   if (minutes < 1) return "now";

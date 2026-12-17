@@ -1,0 +1,8 @@
+{
+  "name": "harness-gauge",
+  "version": "0.1.0",
+  "description": "Records your Claude Code plan usage for the Harness Gauge macOS app",
+  "author": { "name": "Harness Gauge contributors" },
+  "homepage": "https://github.com/faelplg/harness-gauge",
+  "license": "MIT"
+}
