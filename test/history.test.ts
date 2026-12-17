@@ -370,7 +370,7 @@ describe("file", () => {
       const codex = reports.find((r) => r.harness === "codex")!;
       expect(codex.status).toBe("ok");
       expect(codex.windows[0]!.pace).toMatchObject({ state: "lasts", basis: "early" });
-      expect(stderr).toContain("reading history not saved");
+      expect(stderr).toStartWith("harness-gauge: reading history not saved: ");
     } finally {
       await rm(home, { recursive: true, force: true });
     }

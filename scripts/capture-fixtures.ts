@@ -5,6 +5,7 @@ import { formatAlert } from "../src/alerts.ts";
 import type { History } from "../src/history.ts";
 import { attachPace, recordReadings } from "../src/pace.ts";
 import type { HarnessReport } from "../src/types.ts";
+import claudeNoUsageCopy from "../test/fixtures/claude-no-usage-copy.json";
 
 export const now = new Date("2026-12-14T12:00:00Z");
 const minutesAgo = (m: number) => new Date(now.getTime() - m * 60_000);
@@ -81,7 +82,7 @@ export const scenarios = [
   { name: "collector-failure-first", reports: [], failure: "bun not found. Install it with: brew install bun" },
   { name: "loading", reports: [], loading: true },
   { name: "empty", reports: [
-    plain("claude", [], { status: "unavailable", message: "No Claude Code usage recorded yet. Install the quota-pill plugin in Claude Code and send a message." }),
+    plain("claude", [], { status: "unavailable", message: claudeNoUsageCopy.adapter }),
     plain("codex", [], { status: "unavailable", message: "No Codex session in the last 8 days. Use Codex once to record one." }),
   ] },
 ].map((s) => ({ lastAttempt: s.loading ? undefined : minutesAgo(1), ...s }));

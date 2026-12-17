@@ -18,6 +18,7 @@ import {
 } from "../src/adapters/cursor.ts";
 import { deliverAlerts, evaluateAlerts, loadState, saveState, withAlertLock, type Alert } from "../src/alerts.ts";
 import { worstPct, type HarnessId, type HarnessReport } from "../src/types.ts";
+import claudeNoUsageCopy from "./fixtures/claude-no-usage-copy.json";
 
 const now = new Date("2026-10-10T03:00:00Z");
 const HOUR_MS = 60 * 60 * 1000;
@@ -227,8 +228,7 @@ describe("claude", () => {
     const write = (rateLimits: unknown[]) =>
       Bun.write(snapshotPath(home), JSON.stringify({ capturedAt: new Date().toISOString(), rateLimits }));
     try {
-      expect(await collect()).toMatchObject({ status: "unavailable" });
-      expect((await collect()).message).toStartWith("No Claude Code usage recorded yet");
+      expect(await collect()).toMatchObject({ status: "unavailable", message: claudeNoUsageCopy.adapter });
       await write([]);
       expect((await collect()).message).toContain("only on Pro and Max plans");
       await write([{ kind: "five_hour", percentUsed: 12 }]);
