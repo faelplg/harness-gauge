@@ -66,7 +66,7 @@ function evaluate(reports: HarnessReport[], previous: AlertState, now: Date) {
     const seen = new Set<string>();
     for (const window of report.windows) {
       const kind = limitKind(window.windowMinutes);
-      if (!kind || window.creditBalance || window.usedPct === null) continue;
+      if (!kind || window.creditBalance || window.usedPct === null || window.pctOutOfRange) continue;
       const usedPct = window.usedPct;
       const key = cycleKey(report.harness, window.id, window.resetsAt);
       const { window: id, resetMs } = parseKey(key);

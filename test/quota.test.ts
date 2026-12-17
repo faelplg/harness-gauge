@@ -1307,6 +1307,44 @@ describe("alerts", () => {
     expect(evaluateAlerts([{ ...current, windows }], {}, at)).toEqual({ alerts: [], next: {} });
   });
 
+  test.each([
+    ["claude", "Claude Code"],
+    ["codex", "Codex"],
+  ] as const)("%s ignores clamped out-of-range readings and keeps valid crossings due", async (harness, name) => {
+    const resetsAt = new Date(at.getTime() + HOUR_MS);
+    const read = (pct: number): HarnessReport => {
+      const parsed = harness === "claude"
+        ? parseClaude({
+          capturedAt: at.toISOString(),
+          rateLimits: [{ kind: "five_hour", percentUsed: pct, resetsAt: resetsAt.toISOString() }],
+        }, at)
+        : parseCodex({
+          timestamp: at,
+          rateLimits: { primary: { used_percent: pct, window_minutes: 300, resets_at: resetsAt.getTime() / 1000 } },
+        }, at);
+      return { ...parsed, harness, name, short: harness === "claude" ? "CC" : "CX" };
+    };
+    const outOfRange = read(150);
+    expect(outOfRange.status).toBe("ok");
+    expect(outOfRange.windows[0]).toMatchObject({ usedPct: 100, pctOutOfRange: true });
+
+    const sent: Alert[] = [];
+    const send = async (alert: Alert) => { sent.push(alert); return true; };
+    const empty = await deliverAlerts([outOfRange], {}, at, send);
+    expect(sent).toEqual([]);
+    expect(empty).toEqual({});
+
+    const warned = await deliverAlerts([read(80)], empty, at, send);
+    expect(sent.map(({ title }) => title)).toEqual([`${name}: 80% of 5-hour limit used`]);
+    sent.length = 0;
+    const kept = await deliverAlerts([outOfRange], warned, at, send);
+    expect(sent).toEqual([]);
+    expect(kept).toEqual(warned);
+
+    await deliverAlerts([read(95)], kept, at, send);
+    expect(sent.map(({ title }) => title)).toEqual([`${name}: 95% of 5-hour limit used`]);
+  });
+
   test("Codex primary 5-hour and secondary weekly each alert once", () => {
     const codex: HarnessReport = {
       harness: "codex", name: "Codex", short: "CX",
