@@ -6,7 +6,7 @@ import { formatAge } from "./state.ts";
 import { InvalidReadingError, invalidReading, UnavailableError, type Adapter, type CollectOptions, type HarnessId, type HarnessReport } from "./types.ts";
 
 /**
- * The v1 build collects only Claude Code and Codex, in pill order. The Copilot,
+ * The v1 build collects only Claude Code and Codex, in menu bar order. The Copilot,
  * Antigravity and Cursor adapters stay in src/adapters/ for v1.1 but are not
  * collected, so they read nothing.
  */

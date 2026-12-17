@@ -1,7 +1,6 @@
 class HarnessGauge < Formula
   desc "Monitor Claude Code and Codex quotas in the macOS menu bar"
   homepage "https://github.com/faelplg/harness-gauge"
-  url "https://github.com/faelplg/harness-gauge.git", tag: "v0.1.1", revision: "902dbbe4e089ad8c18472efe5e88d6962c0ce013"
   license "MIT"
   head "https://github.com/faelplg/harness-gauge.git", branch: "main"
 
@@ -54,7 +53,6 @@ class HarnessGauge < Formula
 
     contents = opt_prefix/"Harness Gauge.app/Contents"
     bun = opt_prefix/"libexec/bun"
-    cli = opt_prefix/"src/cli.ts"
     assert_predicate contents/"MacOS/HarnessGauge", :executable?
     assert_predicate bun, :executable?
     system "/usr/bin/plutil", "-lint", contents/"Info.plist", opt_prefix/"homebrew.mxcl.harness-gauge.plist"
@@ -62,17 +60,12 @@ class HarnessGauge < Formula
     ENV["HOME"] = testpath.to_s
     ENV["XDG_CACHE_HOME"] = (testpath/"cache").to_s
     ENV["CODEX_HOME"] = (testpath/"codex").to_s
-    # The pinned stable source predates the public CLI.
-    if head?
-      command = bin/"harness-gauge"
-      assert_predicate command, :executable?
-      # The CLI ships under this one name only, with no alias of any kind.
-      assert_equal %w[harness-gauge], bin.children.map { |path| path.basename.to_s }.sort
-      assert_match(/^Usage: harness-gauge /, shell_output("#{command.to_s.shellescape} --help"))
-      output = shell_output("#{command.to_s.shellescape} --no-alerts")
-    else
-      output = shell_output("#{bun.to_s.shellescape} #{cli.to_s.shellescape} --no-alerts")
-    end
+    command = bin/"harness-gauge"
+    assert_predicate command, :executable?
+    # The CLI ships under this one name only, with no alias of any kind.
+    assert_equal %w[harness-gauge], bin.children.map { |path| path.basename.to_s }.sort
+    assert_match(/^Usage: harness-gauge /, shell_output("#{command.to_s.shellescape} --help"))
+    output = shell_output("#{command.to_s.shellescape} --no-alerts")
     assert_equal %w[claude codex], JSON.parse(output).map { |report| report.fetch("harness") }
   end
 end

@@ -22,21 +22,23 @@ You only need the harnesses you actually use. A tool without recorded usage show
 
 ### Homebrew
 
+There is no stable version yet: until the next release tag, the formula installs only the latest `main` with `--HEAD`.
+
 If you already run Harness Gauge from a checkout, run `bun run uninstall-gauge` there before switching to Homebrew.
 
 ```sh
 brew tap faelplg/harness-gauge https://github.com/faelplg/harness-gauge
-brew install --build-from-source faelplg/harness-gauge/harness-gauge
+brew install --HEAD faelplg/harness-gauge/harness-gauge
 brew services start harness-gauge
 ```
 
-Homebrew installs Bun and builds the app on your Mac, so the app bundle carries no download quarantine flag. Leave macOS Gatekeeper enabled. Start the service as your logged-in user so the item appears in your menu bar and starts at login.
+Homebrew installs Bun and builds the app from source on your Mac, so the app bundle carries no download quarantine flag. Leave macOS Gatekeeper enabled. Start the service as your logged-in user so the item appears in your menu bar and starts at login.
 
-To upgrade when the tap publishes a new formula version, then restart the running pill:
+To upgrade to the latest `main`, then restart the running app:
 
 ```sh
 brew update
-brew upgrade --build-from-source harness-gauge
+brew upgrade --fetch-HEAD harness-gauge
 brew services restart harness-gauge
 ```
 
@@ -58,7 +60,7 @@ bun run install-gauge
 
 `install-gauge` builds the app and registers a LaunchAgent (`~/Library/LaunchAgents/org.harness-gauge.agent.plist`) that starts it at login and restarts it after a crash, but respects "Quit". Installation and uninstallation also remove older Harness Gauge agents pointing to the same checkout.
 
-The pill runs from the checkout, so keep the folder where it is. If you move it, run `bun run install-gauge` again. To update, pull and reinstall:
+The app runs from the checkout, so keep the folder where it is. If you move it, run `bun run install-gauge` again. To update, pull and reinstall:
 
 ```sh
 git pull
@@ -102,7 +104,7 @@ The plugin is a [mod](https://code.claude.com/docs/en/plugins/mods/overview) wit
 
 Harness Gauge v1 supports only Claude Code and Codex.
 
-Claude Code mods are a documented interface. Codex usage comes from a local format that may change. Each adapter fails independently and shows what happened in the pill.
+Claude Code mods are a documented interface. Codex usage comes from a local format that may change. Each adapter fails independently and shows what happened in the app.
 
 | Harness | Source | Setup |
 | --- | --- | --- |
@@ -116,25 +118,25 @@ The Copilot, Antigravity and Cursor adapters stay in `src/adapters/` but are not
 Harness Gauge has no server or telemetry. Its sources use the following local data and connections.
 
 - Codex and Claude Code usage is read from local files. The collector makes no network requests and reads no credentials.
-- Alert state, the short reading history behind the pace (`history.json`, written only by full refreshes) and other caches are kept in `~/Library/Caches/harness-gauge/` (or `$XDG_CACHE_HOME/harness-gauge/`). The Claude Code snapshot always stays in `~/Library/Caches/harness-gauge/`, because Claude Code and the pill's LaunchAgent do not share environment variables.
+- Alert state, the short reading history behind the pace (`history.json`, written only by full refreshes) and other caches are kept in `~/Library/Caches/harness-gauge/` (or `$XDG_CACHE_HOME/harness-gauge/`). The Claude Code snapshot always stays in `~/Library/Caches/harness-gauge/`, because Claude Code and the app's LaunchAgent do not share environment variables.
 
 ## Troubleshooting
 
 - **Claude Code shows "No Claude Code usage recorded yet".** Check that `claude plugin list` shows `harness-gauge@harness-gauge` as enabled (or that `CLAUDE_CODE_PLUGIN_DIRS` points to the plugin), then send a message in Claude Code. On an API key instead of a Pro or Max plan there are no plan windows to show. Organizations that allow only managed mods block the plugin.
-- **"bun not found".** The pill looks for Bun in `~/.bun/bin`, Homebrew, `/usr/local/bin`, and Nix profiles. Install it in one of those places.
+- **"bun not found".** The app looks for Bun in `~/.bun/bin`, Homebrew, `/usr/local/bin`, and Nix profiles. Install it in one of those places.
 - **"Cannot locate the collector".** The Homebrew service sets `HARNESS_GAUGE_ROOT` to its installation prefix. From a checkout the app finds `src/cli.ts` by walking up from its executable. If you run a copy outside the checkout, set `HARNESS_GAUGE_ROOT` to the project root.
-- **To see raw data**, run `bun start` in the checkout. It prints the same JSON the pill reads. A Homebrew HEAD build also provides `harness-gauge --help` to list the available command options.
+- **To see raw data**, run `bun start` in the checkout. It prints the same JSON the app reads. A Homebrew install also provides `harness-gauge --help` to list the available command options.
 
 ## Development
 
 ```sh
 bun start           # JSON report without alerts (accepts --only <harness>)
-bun run captures /tmp/qp-captures   # renders the menu bar item and panel from fixtures to PNG, with contrast, shape and width tables
+bun run captures /tmp/hg-captures   # renders the menu bar item and panel from fixtures to PNG, with contrast, shape and width tables
 bun run shots <PR> <SHA> [outDir]   # UI pre-review shots of a PR head, see below
-bun run pill        # builds and runs the pill once in the foreground
+bun run gauge       # builds and runs the app once in the foreground
 bun test
 bun run typecheck
-swift test --package-path app   # pill tests; needs Xcode (Command Line Tools alone do not find Swift Testing)
+swift test --package-path app   # app tests; needs Xcode (Command Line Tools alone do not find Swift Testing)
 ```
 
 `src/adapters/` contains one file per harness, and all adapters return the same shape (`HarnessReport` in `src/types.ts`). `src/cli.ts` combines everything into JSON and triggers alerts, while `src/alerts.ts` stores notification state in the cache folder. `src/history.ts` keeps the recent readings per window and `src/pace.ts` turns them into each window's `pace`.
@@ -170,7 +172,7 @@ Known limitation: the images show no real menu bar (a flat colour stands in for 
 
 ## Contributing
 
-Issues and pull requests are welcome. Run `bun test` and `bun run typecheck` before opening a PR, and `claude plugin test` if you changed the plugin. CI also builds the pill on macOS 15 and macOS 26. A new harness is a new file in `src/adapters/` plus its tests in `test/`.
+Issues and pull requests are welcome. Run `bun test` and `bun run typecheck` before opening a PR, and `claude plugin test` if you changed the plugin. CI also builds the app on macOS 15 and macOS 26. A new harness is a new file in `src/adapters/` plus its tests in `test/`.
 
 ## Disclaimer
 

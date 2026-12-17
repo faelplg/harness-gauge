@@ -46,7 +46,7 @@ if (process.argv.includes("--uninstall")) {
   await removePreviousAgents();
   await launchctl("bootout", `${domain}/${LABEL}`);
   await unlink(plist).catch(() => undefined);
-  console.log("Pill removed from login.");
+  console.log("Harness Gauge removed from login.");
   process.exit(0);
 }
 
@@ -106,4 +106,4 @@ if (boot.code !== 0) {
   console.error(boot.stderr.trim() || `launchctl bootstrap exited with code ${boot.code}`);
   process.exit(1);
 }
-console.log("Pill installed and started.");
+console.log("Harness Gauge installed and started.");

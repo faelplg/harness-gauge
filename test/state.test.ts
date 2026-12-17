@@ -54,7 +54,7 @@ describe("terminal output", () => {
 });
 
 describe("v1 scope", () => {
-  test("the default collection covers only Claude Code and Codex, in pill order", async () => {
+  test("the default collection covers only Claude Code and Codex, in menu bar order", async () => {
     const home = await mkdtemp(join(tmpdir(), "harness-gauge-scope-"));
     try {
       const child = Bun.spawn([process.execPath, "src/cli.ts", "--no-alerts"], {

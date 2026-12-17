@@ -30,7 +30,7 @@ const record = (history: History, reports: HarnessReport[]) => recordReadings(hi
 let dir: string;
 let path: string;
 beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), "qp-history-"));
+  dir = await mkdtemp(join(tmpdir(), "hg-history-"));
   path = join(dir, "history.json");
 });
 afterEach(() => rm(dir, { recursive: true, force: true }));

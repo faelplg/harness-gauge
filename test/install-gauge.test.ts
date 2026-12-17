@@ -57,7 +57,7 @@ macTest("installer migrates only previous agents targeting the same checkout", a
       });
       return stdout;
     };
-    expect(await run()).toBe("Pill installed and started.\n");
+    expect(await run()).toBe("Harness Gauge installed and started.\n");
     expect(await Bun.file(previous).exists()).toBe(false);
     expect(await readFile(unrelated, "utf8")).toBe(unrelatedContent);
     expect(await readFile(malformed, "utf8")).toBe("invalid plist");
@@ -67,7 +67,7 @@ macTest("installer migrates only previous agents targeting the same checkout", a
     expect(await readFile(log, "utf8")).toContain(`/${previousLabel}`);
 
     await writeFile(previous, xml(previousLabel, binary));
-    expect(await run("--uninstall")).toBe("Pill removed from login.\n");
+    expect(await run("--uninstall")).toBe("Harness Gauge removed from login.\n");
     expect(await Bun.file(previous).exists()).toBe(false);
     expect(await Bun.file(current).exists()).toBe(false);
     expect(await readFile(unrelated, "utf8")).toBe(unrelatedContent);

@@ -124,7 +124,7 @@ enum Collector {
         return decoder
     }()
 
-    /// Always finishes, so a stuck collector can never leave the pill waiting forever.
+    /// Always finishes, so a stuck collector can never leave the app waiting forever.
     /// - Parameters:
     ///   - timeout: How long the run may take before it is killed and reported as failed.
     static func run(_ executable: URL, arguments: [String], timeout: Duration = .seconds(60)) async throws -> Data {

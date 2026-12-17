@@ -3,16 +3,16 @@ import { snapshotPath, toSnapshot } from "./snapshot.js";
 
 type Api = Parameters<Hook<"session.measure">>[0];
 
-/** Records the plan windows Claude Code measures, for the pill to read. */
+/** Records the plan windows Claude Code measures, for the app to read. */
 export function register(on: On) {
   on("session.measure", async ($, e, next) => {
     // An empty list is recorded only when it is news, such as leaving a Pro or
-    // Max plan, so a new session's first measurement never clears the pill.
+    // Max plan, so a new session's first measurement never clears the app's reading.
     if (e.rateLimits.length > 0 || e.changed.includes("rateLimits")) {
       try {
         await record($, e.rateLimits);
       } catch {
-        // Never disturb the session. The pill keeps showing the last snapshot.
+        // Never disturb the session. The app keeps showing the last snapshot.
       }
     }
     return next(e);

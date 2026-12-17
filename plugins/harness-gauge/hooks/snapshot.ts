@@ -20,7 +20,7 @@ export interface RateLimitSnapshot {
 }
 
 /**
- * Fixed under the home folder on purpose. Claude Code and the pill's
+ * Fixed under the home folder on purpose. Claude Code and the app's
  * LaunchAgent run with different environments, so a variable such as
  * XDG_CACHE_HOME could point each side at a different file.
  */

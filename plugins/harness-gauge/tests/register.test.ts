@@ -40,7 +40,7 @@ test("writes in place when the move fails", async ($, on) => {
   expect(writes[1]).toBe(snapshot);
 });
 
-test("ignores XDG_CACHE_HOME, which the pill's LaunchAgent does not see", async ($, on) => {
+test("ignores XDG_CACHE_HOME, which the app's LaunchAgent does not see", async ($, on) => {
   const runs: string[][] = [];
   mock.env(on, { HOME: "/Users/someone", XDG_CACHE_HOME: "/tmp/cache" });
   mock.clock(on);

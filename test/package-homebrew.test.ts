@@ -15,7 +15,6 @@ const formulaProbe = `
 class Formula
   def self.desc(*); end
   def self.homepage(*); end
-  def self.url(*); end
   def self.version(*); end
   def self.license(*); end
   def self.head(*); end
