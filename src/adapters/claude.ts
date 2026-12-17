@@ -70,7 +70,7 @@ export const claude: Adapter = {
     const snapshot = await readJson<RateLimitSnapshot>(snapshotPath(homedir()));
     if (!snapshot) {
       throw new UnavailableError(
-        "No Claude Code usage recorded yet. Install the quota-pill plugin in Claude Code and send a message.",
+        "No Claude Code usage recorded yet. Install the Harness Gauge plugin (quota-pill@quota-pill) in Claude Code, then send a message.",
       );
     }
     if (!snapshot.rateLimits?.length) {

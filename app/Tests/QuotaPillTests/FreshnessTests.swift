@@ -359,13 +359,24 @@ struct FreshnessTests {
 
     // MARK: Round 6: hints under a tool header vs the fully empty panel
 
-    private static let claudeHints = [
-        "No Claude Code usage recorded yet. Install the quota-pill plugin in Claude Code and send a message.",
-        "Claude Code reports no plan limits. They exist only on Pro and Max plans.",
-    ]
+    private struct ClaudeNoUsageCopy: Decodable {
+        let adapter: String
+        let panel: String
+
+        static func load() throws -> Self {
+            let source = URL(fileURLWithPath: #filePath)
+            let root = source.deletingLastPathComponent().deletingLastPathComponent()
+                .deletingLastPathComponent().deletingLastPathComponent()
+            let data = try Data(contentsOf: root.appendingPathComponent("test/fixtures/claude-no-usage-copy.json"))
+            return try JSONDecoder().decode(Self.self, from: data)
+        }
+    }
+
+    private static let claudeNoPlanLimits = "Claude Code reports no plan limits. They exist only on Pro and Max plans."
     private static let codexHint = "No Codex session in the last 8 days. Use Codex once to record one."
 
     @Test func aHintUnderAToolHeaderDropsTheToolName() throws {
+        let copy = try ClaudeNoUsageCopy.load()
         let codex = { (message: String) in
             Fixture.tools([try! Fixture.report(), try! Fixture.report("codex", status: "unavailable", windows: [], minutesAgo: nil, message: message)])[1]
         }
@@ -373,10 +384,8 @@ struct FreshnessTests {
             Fixture.tools([try! Fixture.report(status: "unavailable", windows: [], minutesAgo: nil, message: message), try! Fixture.report("codex")])[0]
         }
         #expect(PanelText.sectionHint(codex(Self.codexHint)) == "No session in the last 8 days. Use Codex once to record one.")
-        #expect(Self.claudeHints.map { PanelText.sectionHint(claude($0)) } == [
-            "No usage recorded yet. Install the quota-pill plugin in Claude Code and send a message.",
-            "Reports no plan limits. They exist only on Pro and Max plans.",
-        ])
+        #expect(PanelText.sectionHint(claude(copy.adapter)) == copy.panel)
+        #expect(PanelText.sectionHint(claude(Self.claudeNoPlanLimits)) == "Reports no plan limits. They exist only on Pro and Max plans.")
         // The app's own hints: a tool missing from the run, a reading without a 5-hour or weekly limit.
         let missing = Fixture.tools([try Fixture.report()])[1]
         #expect(PanelText.sectionHint(missing) == "The last refresh returned no reading.")
@@ -389,7 +398,7 @@ struct FreshnessTests {
     }
 
     @Test func theFullyEmptyPanelKeepsTheToolNameInEachHint() throws {
-        for claudeHint in Self.claudeHints {
+        for claudeHint in [try ClaudeNoUsageCopy.load().adapter, Self.claudeNoPlanLimits] {
             let tools = Fixture.tools([
                 try Fixture.report(status: "unavailable", windows: [], minutesAgo: nil, message: claudeHint),
                 try Fixture.report("codex", status: "unavailable", windows: [], minutesAgo: nil, message: Self.codexHint),

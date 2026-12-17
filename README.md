@@ -1,4 +1,4 @@
-# Quota Pill
+# Harness Gauge
 
 A macOS menu bar item that shows how much of your Claude Code and Codex quotas you have used.
 
@@ -22,7 +22,7 @@ You only need the harnesses you actually use. A tool without recorded usage show
 
 ### Homebrew
 
-If you already run Quota Pill from a checkout, run `bun run uninstall-pill` there before switching to Homebrew.
+If you already run Harness Gauge from a checkout, run `bun run uninstall-pill` there before switching to Homebrew.
 
 ```sh
 brew tap faelplg/quota-pill https://github.com/faelplg/quota-pill
@@ -56,7 +56,7 @@ bun install
 bun run install-pill
 ```
 
-`install-pill` builds the app and registers a LaunchAgent (`~/Library/LaunchAgents/org.quota-pill.agent.plist`) that starts it at login and restarts it after a crash, but respects "Quit". Installation and uninstallation also remove older Quota Pill agents pointing to the same checkout.
+`install-pill` builds the app and registers a LaunchAgent (`~/Library/LaunchAgents/org.quota-pill.agent.plist`) that starts it at login and restarts it after a crash, but respects "Quit". Installation and uninstallation also remove older Harness Gauge agents pointing to the same checkout.
 
 The pill runs from the checkout, so keep the folder where it is. If you move it, run `bun run install-pill` again. To update, pull and reinstall:
 
@@ -100,6 +100,8 @@ The plugin is a [mod](https://code.claude.com/docs/en/plugins/mods/overview) wit
 
 ## Sources
 
+Harness Gauge v1 supports only Claude Code and Codex.
+
 Claude Code mods are a documented interface. Codex usage comes from a local format that may change. Each adapter fails independently and shows what happened in the pill.
 
 | Harness | Source | Setup |
@@ -111,7 +113,7 @@ The Copilot, Antigravity and Cursor adapters stay in `src/adapters/` but are not
 
 ## Privacy
 
-Quota Pill has no server or telemetry. Its sources use the following local data and connections.
+Harness Gauge has no server or telemetry. Its sources use the following local data and connections.
 
 - Codex and Claude Code usage is read from local files. The collector makes no network requests and reads no credentials.
 - Alert state, the short reading history behind the pace (`history.json`, written only by full refreshes) and other caches are kept in `~/Library/Caches/quota-pill/` (or `$XDG_CACHE_HOME/quota-pill/`). The Claude Code snapshot always stays in `~/Library/Caches/quota-pill/`, because Claude Code and the pill's LaunchAgent do not share environment variables.
@@ -172,7 +174,7 @@ Issues and pull requests are welcome. Run `bun test` and `bun run typecheck` bef
 
 ## Disclaimer
 
-Quota Pill is an independent project and is not affiliated with or endorsed by GitHub, OpenAI, Anthropic, Google, or Cursor. Product names belong to their owners. The Claude and OpenAI marks in `app/Logos/` come from [Simple Icons](https://simpleicons.org) (Claude from 16.41.0, OpenAI from 15.22.0) under CC0-1.0, and only identify the service whose usage is shown.
+Harness Gauge is an independent project and is not affiliated with or endorsed by GitHub, OpenAI, Anthropic, Google, or Cursor. Product names belong to their owners. The Claude and OpenAI marks in `app/Logos/` come from [Simple Icons](https://simpleicons.org) (Claude from 16.41.0, OpenAI from 15.22.0) under CC0-1.0, and only identify the service whose usage is shown.
 
 ## License
 
