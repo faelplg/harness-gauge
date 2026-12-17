@@ -10,6 +10,7 @@
     "pill": "swift build -c release --package-path app && app/.build/release/QuotaPill",
     "build:pill": "swift build -c release --package-path app",
     "captures": "bun scripts/render-captures.ts",
+    "shots": "bun scripts/shots.ts",
     "install-pill": "bun scripts/install-pill.ts",
     "uninstall-pill": "bun scripts/install-pill.ts --uninstall"
   },

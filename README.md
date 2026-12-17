@@ -126,6 +126,7 @@ Quota Pill has no server or telemetry. Its sources use the following local data 
 ```sh
 bun start           # JSON report without alerts (accepts --only <harness>)
 bun run captures /tmp/qp-captures   # renders the menu bar item and panel from fixtures to PNG, with contrast, shape and width tables
+bun run shots <PR> <SHA> [outDir]   # UI pre-review shots of a PR head, see below
 bun run pill        # builds and runs the pill once in the foreground
 bun test
 bun run typecheck
@@ -146,6 +147,22 @@ To try a change in a session without installing it, run `claude --plugin-dir plu
 The menu bar app is in `app/` (an AppKit status item with a SwiftUI panel). It runs `bun src/cli.ts` every two minutes and when the Mac wakes. After changing Swift code, run `bun run install-pill` again to rebuild and restart it.
 
 The locally generated LaunchAgent contains absolute paths to your checkout. Do not commit it, local caches, credentials, or build artifacts.
+
+### UI pre-review shots
+
+```sh
+bun run shots <PR> <SHA> [outDir]
+```
+
+For a pull request that changes the UI, check out its head commit and run this on the Mac. It renders the panel and the menu bar item, the same SwiftUI views the app draws, straight to PNG from fictitious fixture data, and writes them with a `manifest.json` to `~/.local/share/tecbot/ux-shots/quota-pill/pr-<PR>/<SHA>/`, or to `outDir` if given. `SHA` is the full head commit and must match the checkout. Tecbot copies that folder to the bots' box at `/workspace/ux-shots/quota-pill/pr-<PR>/<SHA>/` for the UI pre-review.
+
+- `panel-<state>-light.png` and `panel-<state>-dark.png` for the 7 states (`lasts`, `runs-out`, `reached`, `old-data`, `error`, `loading`, `empty`), and `panel-<state>-increase-contrast.png`, one Increase Contrast pass of every state (light).
+- `menubar-<state>-<hex>.png`: the item in each state on the 6 menu bar backgrounds of AC-G11 (`ffffff`, `ececec`, `d6d6d6`, `000000`, `1f1f22`, `3a3a3a`).
+- `manifest.json`: the PR, the sha, and every PNG with its state, theme and sha256.
+
+Two runs on the same commit write the same bytes on the same Mac: the clock is the fixture's, and the scale, locale and time zone are fixed. Another macOS version can draw the system font differently. The renderer behind SwiftUI's `ImageRenderer` keeps a private cache that moves text edges by 1-4/255 after 2-3 renders of the same content, so the command draws every shot once and discards it, draws and writes each shot once, then draws everything again and fails without a manifest if any shot changed. The command runs only when someone asks for it: no LLM or harness call, no loop, no schedule, nothing in CI. It refuses a folder that holds files it did not write.
+
+Known limitation: the images show no real menu bar (a flat colour stands in for it) and no panel shadow.
 
 ## Contributing
 
