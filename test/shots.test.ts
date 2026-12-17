@@ -20,9 +20,9 @@ async function scratch(): Promise<string> {
 describe("shots arguments", () => {
   test("defaults to the per-PR, per-sha folder under ~/.local/share/tecbot/ux-shots", () => {
     expect(parseShotsArgs(["47", sha], "/Users/me")).toEqual({
-      pr: 47, sha, outDir: "/Users/me/.local/share/tecbot/ux-shots/quota-pill/pr-47/" + sha,
+      pr: 47, sha, outDir: "/Users/me/.local/share/tecbot/ux-shots/harness-gauge/pr-47/" + sha,
     });
-    expect(defaultOutDir("/h", 3, sha)).toBe(`/h/.local/share/tecbot/ux-shots/quota-pill/pr-3/${sha}`);
+    expect(defaultOutDir("/h", 3, sha)).toBe(`/h/.local/share/tecbot/ux-shots/harness-gauge/pr-3/${sha}`);
   });
 
   test("accepts another output folder", () => {

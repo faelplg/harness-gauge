@@ -6,7 +6,7 @@ import { join } from "node:path";
 // Checks on the Swift app's sources that run with bun, so they also run on a
 // Mac without full Xcode (swift test needs it).
 const app = join(import.meta.dir, "..", "app");
-const sources = join(app, "Sources", "QuotaPill");
+const sources = join(app, "Sources", "HarnessGauge");
 
 async function swiftSources(): Promise<{ name: string; text: string }[]> {
   const names = (await readdir(sources)).filter((n) => n.endsWith(".swift"));

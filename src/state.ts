@@ -1,4 +1,4 @@
-/** Warn and critical thresholds, in %. Mirrored by GaugeState in app/Sources/QuotaPill/Gauge.swift. */
+/** Warn and critical thresholds, in %. Mirrored by GaugeState in app/Sources/HarnessGauge/Gauge.swift. */
 export const THRESHOLDS = [80, 95] as const;
 
 /**

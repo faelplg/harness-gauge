@@ -3,11 +3,11 @@ import { join, resolve } from "node:path";
 
 const [prefix, optPrefix, version, binary, bun] = process.argv.slice(2);
 if (!prefix || !optPrefix || !version || !binary || !bun) {
-  throw new Error("Usage: bun scripts/package-homebrew.ts <prefix> <opt-prefix> <version> <QuotaPill binary> <Bun executable>");
+  throw new Error("Usage: bun scripts/package-homebrew.ts <prefix> <opt-prefix> <version> <HarnessGauge binary> <Bun executable>");
 }
 
 const app = "Harness Gauge.app";
-const executable = "QuotaPill";
+const executable = "HarnessGauge";
 const executablePath = join(app, "Contents", "MacOS", executable);
 const label = "homebrew.mxcl.harness-gauge";
 const root = resolve(optPrefix);
@@ -54,7 +54,7 @@ ${contents}
 }
 
 await writeFile(join(prefix, app, "Contents", "Info.plist"), plist(`  <key>CFBundleIdentifier</key>
-  <string>org.quota-pill.app</string>
+  <string>org.harness-gauge.app</string>
   <key>CFBundleName</key>
   <string>Harness Gauge</string>
   <key>CFBundleExecutable</key>
@@ -76,7 +76,7 @@ await writeFile(join(prefix, `${label}.plist`), plist(`  <key>Label</key>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
-    <key>QUOTA_PILL_ROOT</key>
+    <key>HARNESS_GAUGE_ROOT</key>
     <string>${xml(root)}</string>
   </dict>
   <key>RunAtLoad</key>

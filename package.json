@@ -1,5 +1,5 @@
 {
-  "name": "quota-pill",
+  "name": "harness-gauge",
   "type": "module",
   "private": true,
   "license": "MIT",
@@ -7,12 +7,12 @@
     "start": "bun src/cli.ts --no-alerts",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
-    "pill": "swift build -c release --package-path app && app/.build/release/QuotaPill",
+    "pill": "swift build -c release --package-path app && app/.build/release/HarnessGauge",
     "build:pill": "swift build -c release --package-path app",
     "captures": "bun scripts/render-captures.ts",
     "shots": "bun scripts/shots.ts",
-    "install-pill": "bun scripts/install-pill.ts",
-    "uninstall-pill": "bun scripts/install-pill.ts --uninstall"
+    "install-gauge": "bun scripts/install-gauge.ts",
+    "uninstall-gauge": "bun scripts/install-gauge.ts --uninstall"
   },
   "devDependencies": {
     "@types/bun": "latest",

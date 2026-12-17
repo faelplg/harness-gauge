@@ -1,9 +1,9 @@
 class HarnessGauge < Formula
   desc "Monitor Claude Code and Codex quotas in the macOS menu bar"
-  homepage "https://github.com/faelplg/quota-pill"
-  url "https://github.com/faelplg/quota-pill.git", tag: "v0.1.1", revision: "902dbbe4e089ad8c18472efe5e88d6962c0ce013"
+  homepage "https://github.com/faelplg/harness-gauge"
+  url "https://github.com/faelplg/harness-gauge.git", tag: "v0.1.1", revision: "902dbbe4e089ad8c18472efe5e88d6962c0ce013"
   license "MIT"
-  head "https://github.com/faelplg/quota-pill.git", branch: "main"
+  head "https://github.com/faelplg/harness-gauge.git", branch: "main"
 
   depends_on "bun"
   depends_on macos: :sequoia
@@ -31,7 +31,7 @@ class HarnessGauge < Formula
     system "swift", "build", "-c", "release", "--disable-sandbox", "--package-path", "app"
     bun = formula_opt_bin("bun")/"bun"
     system bun, "scripts/package-homebrew.ts", prefix, opt_prefix, version.to_s,
-           "app/.build/release/QuotaPill", bun
+           "app/.build/release/HarnessGauge", bun
   end
 
   def caveats
@@ -55,7 +55,7 @@ class HarnessGauge < Formula
     contents = opt_prefix/"Harness Gauge.app/Contents"
     bun = opt_prefix/"libexec/bun"
     cli = opt_prefix/"src/cli.ts"
-    assert_predicate contents/"MacOS/QuotaPill", :executable?
+    assert_predicate contents/"MacOS/HarnessGauge", :executable?
     assert_predicate bun, :executable?
     system "/usr/bin/plutil", "-lint", contents/"Info.plist", opt_prefix/"homebrew.mxcl.harness-gauge.plist"
 
@@ -66,7 +66,8 @@ class HarnessGauge < Formula
     if head?
       command = bin/"harness-gauge"
       assert_predicate command, :executable?
-      refute_predicate bin/"quota-pill", :exist?
+      # The CLI ships under this one name only, with no alias of any kind.
+      assert_equal %w[harness-gauge], bin.children.map { |path| path.basename.to_s }.sort
       assert_match(/^Usage: harness-gauge /, shell_output("#{command.to_s.shellescape} --help"))
       output = shell_output("#{command.to_s.shellescape} --no-alerts")
     else

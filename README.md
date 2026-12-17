@@ -22,11 +22,11 @@ You only need the harnesses you actually use. A tool without recorded usage show
 
 ### Homebrew
 
-If you already run Harness Gauge from a checkout, run `bun run uninstall-pill` there before switching to Homebrew.
+If you already run Harness Gauge from a checkout, run `bun run uninstall-gauge` there before switching to Homebrew.
 
 ```sh
-brew tap faelplg/quota-pill https://github.com/faelplg/quota-pill
-brew install --build-from-source faelplg/quota-pill/harness-gauge
+brew tap faelplg/harness-gauge https://github.com/faelplg/harness-gauge
+brew install --build-from-source faelplg/harness-gauge/harness-gauge
 brew services start harness-gauge
 ```
 
@@ -50,26 +50,26 @@ brew services stop harness-gauge &&
 ### From a checkout
 
 ```sh
-git clone https://github.com/faelplg/quota-pill.git
-cd quota-pill
+git clone https://github.com/faelplg/harness-gauge.git
+cd harness-gauge
 bun install
-bun run install-pill
+bun run install-gauge
 ```
 
-`install-pill` builds the app and registers a LaunchAgent (`~/Library/LaunchAgents/org.quota-pill.agent.plist`) that starts it at login and restarts it after a crash, but respects "Quit". Installation and uninstallation also remove older Harness Gauge agents pointing to the same checkout.
+`install-gauge` builds the app and registers a LaunchAgent (`~/Library/LaunchAgents/org.harness-gauge.agent.plist`) that starts it at login and restarts it after a crash, but respects "Quit". Installation and uninstallation also remove older Harness Gauge agents pointing to the same checkout.
 
-The pill runs from the checkout, so keep the folder where it is. If you move it, run `bun run install-pill` again. To update, pull and reinstall:
+The pill runs from the checkout, so keep the folder where it is. If you move it, run `bun run install-gauge` again. To update, pull and reinstall:
 
 ```sh
 git pull
 bun install
-bun run install-pill
+bun run install-gauge
 ```
 
 To remove it:
 
 ```sh
-bun run uninstall-pill
+bun run uninstall-gauge
 ```
 
 ### Claude Code plugin
@@ -77,26 +77,26 @@ bun run uninstall-pill
 Claude Code reports your plan usage only to code running inside it, so the Claude Code numbers come from a small plugin in this repository. Install it once:
 
 ```sh
-claude plugin marketplace add faelplg/quota-pill
-claude plugin install quota-pill@quota-pill
+claude plugin marketplace add faelplg/harness-gauge
+claude plugin install harness-gauge@harness-gauge
 ```
 
-Inside a session, `/plugin marketplace add faelplg/quota-pill` and `/plugin install quota-pill@quota-pill` do the same. Claude Code keeps a copy of the installed version, so update it when the plugin changes:
+Inside a session, `/plugin marketplace add faelplg/harness-gauge` and `/plugin install harness-gauge@harness-gauge` do the same. Claude Code keeps a copy of the installed version, so update it when the plugin changes:
 
 ```sh
-claude plugin marketplace update quota-pill
-claude plugin update quota-pill@quota-pill
+claude plugin marketplace update harness-gauge
+claude plugin update harness-gauge@harness-gauge
 ```
 
 If your Claude Code settings are managed declaratively (for example with Nix), load the plugin straight from your checkout instead. It then updates with `git pull`:
 
 ```json
 {
-  "env": { "CLAUDE_CODE_PLUGIN_DIRS": "/path/to/quota-pill/plugins/quota-pill" }
+  "env": { "CLAUDE_CODE_PLUGIN_DIRS": "/path/to/harness-gauge/plugins/harness-gauge" }
 }
 ```
 
-The plugin is a [mod](https://code.claude.com/docs/en/plugins/mods/overview) with one hook. After each turn, and whenever a plan window moves, it writes the windows Claude Code measured to `~/Library/Caches/quota-pill/claude-rate-limits.json`. It needs no credentials and makes no network requests. Tested end to end with Claude Code 2.1.286, and CI checks it against 2.1.296. To remove it, run `claude plugin uninstall quota-pill@quota-pill`.
+The plugin is a [mod](https://code.claude.com/docs/en/plugins/mods/overview) with one hook. After each turn, and whenever a plan window moves, it writes the windows Claude Code measured to `~/Library/Caches/harness-gauge/claude-rate-limits.json`. It needs no credentials and makes no network requests. Tested end to end with Claude Code 2.1.286, and CI checks it against 2.1.296. To remove it, run `claude plugin uninstall harness-gauge@harness-gauge`.
 
 ## Sources
 
@@ -116,13 +116,13 @@ The Copilot, Antigravity and Cursor adapters stay in `src/adapters/` but are not
 Harness Gauge has no server or telemetry. Its sources use the following local data and connections.
 
 - Codex and Claude Code usage is read from local files. The collector makes no network requests and reads no credentials.
-- Alert state, the short reading history behind the pace (`history.json`, written only by full refreshes) and other caches are kept in `~/Library/Caches/quota-pill/` (or `$XDG_CACHE_HOME/quota-pill/`). The Claude Code snapshot always stays in `~/Library/Caches/quota-pill/`, because Claude Code and the pill's LaunchAgent do not share environment variables.
+- Alert state, the short reading history behind the pace (`history.json`, written only by full refreshes) and other caches are kept in `~/Library/Caches/harness-gauge/` (or `$XDG_CACHE_HOME/harness-gauge/`). The Claude Code snapshot always stays in `~/Library/Caches/harness-gauge/`, because Claude Code and the pill's LaunchAgent do not share environment variables.
 
 ## Troubleshooting
 
-- **Claude Code shows "No Claude Code usage recorded yet".** Check that `claude plugin list` shows `quota-pill@quota-pill` as enabled (or that `CLAUDE_CODE_PLUGIN_DIRS` points to the plugin), then send a message in Claude Code. On an API key instead of a Pro or Max plan there are no plan windows to show. Organizations that allow only managed mods block the plugin.
+- **Claude Code shows "No Claude Code usage recorded yet".** Check that `claude plugin list` shows `harness-gauge@harness-gauge` as enabled (or that `CLAUDE_CODE_PLUGIN_DIRS` points to the plugin), then send a message in Claude Code. On an API key instead of a Pro or Max plan there are no plan windows to show. Organizations that allow only managed mods block the plugin.
 - **"bun not found".** The pill looks for Bun in `~/.bun/bin`, Homebrew, `/usr/local/bin`, and Nix profiles. Install it in one of those places.
-- **"Cannot locate the collector".** The Homebrew service sets `QUOTA_PILL_ROOT` to its installation prefix. From a checkout the app finds `src/cli.ts` by walking up from its executable. If you run a copy outside the checkout, set `QUOTA_PILL_ROOT` to the project root.
+- **"Cannot locate the collector".** The Homebrew service sets `HARNESS_GAUGE_ROOT` to its installation prefix. From a checkout the app finds `src/cli.ts` by walking up from its executable. If you run a copy outside the checkout, set `HARNESS_GAUGE_ROOT` to the project root.
 - **To see raw data**, run `bun start` in the checkout. It prints the same JSON the pill reads. A Homebrew HEAD build also provides `harness-gauge --help` to list the available command options.
 
 ## Development
@@ -139,16 +139,16 @@ swift test --package-path app   # pill tests; needs Xcode (Command Line Tools al
 
 `src/adapters/` contains one file per harness, and all adapters return the same shape (`HarnessReport` in `src/types.ts`). `src/cli.ts` combines everything into JSON and triggers alerts, while `src/alerts.ts` stores notification state in the cache folder. `src/history.ts` keeps the recent readings per window and `src/pace.ts` turns them into each window's `pace`.
 
-The Claude Code plugin lives in `plugins/quota-pill/`, and the repository root is its marketplace. Its tests run with Claude Code's own test kit:
+The Claude Code plugin lives in `plugins/harness-gauge/`, and the repository root is its marketplace. Its tests run with Claude Code's own test kit:
 
 ```sh
 claude plugin validate .
-cd plugins/quota-pill && claude plugin test
+cd plugins/harness-gauge && claude plugin test
 ```
 
-To try a change in a session without installing it, run `claude --plugin-dir plugins/quota-pill`.
+To try a change in a session without installing it, run `claude --plugin-dir plugins/harness-gauge`.
 
-The menu bar app is in `app/` (an AppKit status item with a SwiftUI panel). It runs `bun src/cli.ts` every two minutes and when the Mac wakes. After changing Swift code, run `bun run install-pill` again to rebuild and restart it.
+The menu bar app is in `app/` (an AppKit status item with a SwiftUI panel). It runs `bun src/cli.ts` every two minutes and when the Mac wakes. After changing Swift code, run `bun run install-gauge` again to rebuild and restart it.
 
 The locally generated LaunchAgent contains absolute paths to your checkout. Do not commit it, local caches, credentials, or build artifacts.
 
@@ -158,7 +158,7 @@ The locally generated LaunchAgent contains absolute paths to your checkout. Do n
 bun run shots <PR> <SHA> [outDir]
 ```
 
-For a pull request that changes the UI, check out its head commit and run this on the Mac. It renders the panel and the menu bar item, the same SwiftUI views the app draws, straight to PNG from fictitious fixture data, and writes them with a `manifest.json` to `~/.local/share/tecbot/ux-shots/quota-pill/pr-<PR>/<SHA>/`, or to `outDir` if given. `SHA` is the full head commit and must match the checkout. Tecbot copies that folder to the bots' box at `/workspace/ux-shots/quota-pill/pr-<PR>/<SHA>/` for the UI pre-review.
+For a pull request that changes the UI, check out its head commit and run this on the Mac. It renders the panel and the menu bar item, the same SwiftUI views the app draws, straight to PNG from fictitious fixture data, and writes them with a `manifest.json` to `~/.local/share/tecbot/ux-shots/harness-gauge/pr-<PR>/<SHA>/`, or to `outDir` if given. `SHA` is the full head commit and must match the checkout. Tecbot copies that folder to the bots' box at `/workspace/ux-shots/harness-gauge/pr-<PR>/<SHA>/` for the UI pre-review.
 
 - `panel-<state>-light.png` and `panel-<state>-dark.png` for the 7 states (`lasts`, `runs-out`, `reached`, `old-data`, `error`, `loading`, `empty`), and `panel-<state>-increase-contrast.png`, one Increase Contrast pass of every state (light).
 - `menubar-<state>-<hex>.png`: the item in each state on the 6 menu bar backgrounds of AC-G11 (`ffffff`, `ececec`, `d6d6d6`, `000000`, `1f1f22`, `3a3a3a`).
