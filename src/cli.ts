@@ -22,20 +22,6 @@ for 5-hour limits, the last day for weekly ones) that the pace forecast
 uses. A partial read uses that history but doesn't save to it.
 `;
 
-const USAGE = `Usage: bun src/cli.ts [--only <harness>] [--force] [--no-alerts]
-
-  Prints normalized source reports as JSON and notifies when a quota crosses
-  80% or 95%.
-
-  --only <harness>  Queries only this harness (${HARNESSES.join(", ")}); can be repeated.
-                    A partial refresh sends no notifications, like --no-alerts
-  --force           Accepted for compatibility. Currently has no effect.
-  --no-alerts       Sends no notifications and does not change alert state
-
-  Each full run also adds its readings to a short history (the last hour for
-  5-hour limits, the last day for weekly ones) that the pace forecast uses.
-  A partial refresh reads it but does not write it.`;
-
 async function main(argv: string[]): Promise<number> {
   let values;
   try {
@@ -49,7 +35,7 @@ async function main(argv: string[]): Promise<number> {
       },
     }));
   } catch {
-    console.error(USAGE);
+    process.stderr.write(HELP);
     return 2;
   }
   if (values.help) {

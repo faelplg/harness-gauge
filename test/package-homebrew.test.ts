@@ -164,6 +164,14 @@ test("the packaged command prints exact help and diagnostics and selects v1 tool
     for (const flag of ["--help", "-h"]) {
       expect(invoke(flag)).toEqual({ code: 0, stdout: cliHelp, stderr: "" });
     }
+    expect(invoke("--help", "--only", "foo")).toEqual({ code: 0, stdout: cliHelp, stderr: "" });
+    expect(invoke("--only", "claude", "--only", "cursor")).toEqual({
+      code: 2, stdout: "",
+      stderr: "harness-gauge: cursor isn't supported in this version. Use --only claude or --only codex.\n",
+    });
+    for (const arg of ["--bogus", "--only"]) {
+      expect(invoke(arg)).toEqual({ code: 2, stdout: "", stderr: cliHelp });
+    }
     for (const tool of ["antigravity", "copilot", "cursor"]) {
       expect(invoke("--only", tool)).toEqual({
         code: 2, stdout: "",
