@@ -93,7 +93,7 @@ fi
 async function withPackage(check: (paths: { directory: string; prefix: string; opt: string }) => Promise<void>) {
   const directory = await mkdtemp(join(tmpdir(), "quota-pill-package-"));
   try {
-    const opt = join(directory, "opt & tools", "harness-gauge");
+    const opt = join(directory, "opt & tools' paths", "harness-gauge");
     const prefix = await installPackage(directory, opt, "0.1.1");
     await mkdir(dirname(opt));
     await symlink(prefix, opt);
@@ -120,6 +120,81 @@ async function writeClaudeSnapshot(home: string) {
     rateLimits: [{ kind: "five_hour", percentUsed: 42, resetsAt: new Date(now + 60 * 60_000).toISOString() }],
   }));
 }
+
+async function writeCodexSnapshot(codexHome: string) {
+  const sessions = join(codexHome, "sessions");
+  await mkdir(sessions, { recursive: true });
+  await writeFile(join(sessions, "codex.jsonl"), JSON.stringify({
+    timestamp: new Date().toISOString(),
+    payload: { rate_limits: { primary: {
+      used_percent: 27, window_minutes: 300, resets_at: Math.floor(Date.now() / 1000) + 3600,
+    } } },
+  }) + "\n");
+}
+
+const cliHelp = `Usage: harness-gauge [--only <harness>] [--no-alerts] [--force]
+
+Reads Claude Code and Codex usage, prints it as JSON, and sends a
+notification when a limit crosses 80% or 95%.
+
+  --only <harness>  Read only this tool (claude, codex); can be repeated.
+                    A partial read sends no notifications.
+  --no-alerts       Send no notifications and leave alert state unchanged.
+  --force           Kept for compatibility; has no effect.
+  -h, --help        Show this help.
+
+Each full run also saves its readings to a short history (the last hour
+for 5-hour limits, the last day for weekly ones) that the pace forecast
+uses. A partial read uses that history but doesn't save to it.
+`;
+
+test("the packaged command prints exact help and diagnostics and selects v1 tools", async () => {
+  await withPackage(async ({ directory, prefix }) => {
+    expect(await readdir(join(prefix, "bin"))).toEqual(["harness-gauge"]);
+    const bin = join(directory, "bin");
+    await mkdir(bin);
+    const cli = join(bin, "harness-gauge");
+    await symlink(join(prefix, "bin", "harness-gauge"), cli);
+    const env = collectorEnv(directory);
+    const invoke = (...args: string[]) => {
+      const result = Bun.spawnSync([cli, ...args], { cwd: directory, env });
+      return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
+    };
+
+    for (const flag of ["--help", "-h"]) {
+      expect(invoke(flag)).toEqual({ code: 0, stdout: cliHelp, stderr: "" });
+    }
+    expect(invoke("--help", "--only", "foo")).toEqual({ code: 0, stdout: cliHelp, stderr: "" });
+    expect(invoke("--only", "claude", "--only", "cursor")).toEqual({
+      code: 2, stdout: "",
+      stderr: "harness-gauge: cursor isn't supported in this version. Use --only claude or --only codex.\n",
+    });
+    for (const arg of ["--bogus", "--only"]) {
+      expect(invoke(arg)).toEqual({ code: 2, stdout: "", stderr: cliHelp });
+    }
+    for (const tool of ["antigravity", "copilot", "cursor"]) {
+      expect(invoke("--only", tool)).toEqual({
+        code: 2, stdout: "",
+        stderr: `harness-gauge: ${tool} isn't supported in this version. Use --only claude or --only codex.\n`,
+      });
+    }
+    expect(invoke("--only", "foo")).toEqual({
+      code: 2, stdout: "",
+      stderr: 'harness-gauge: unknown tool "foo". Use --only claude or --only codex.\n',
+    });
+
+    await writeClaudeSnapshot(env.HOME);
+    await writeCodexSnapshot(env.CODEX_HOME);
+    for (const [harness, usedPct] of [["claude", 42], ["codex", 27]] as const) {
+      const result = invoke("--only", harness);
+      expect(result).toMatchObject({ code: 0, stderr: "" });
+      expect(JSON.parse(result.stdout)).toMatchObject([{ harness, status: "ok", windows: [{ usedPct }] }]);
+    }
+    const both = invoke("--only", "claude", "--only", "codex");
+    expect(both).toMatchObject({ code: 0, stderr: "" });
+    expect(JSON.parse(both.stdout)).toMatchObject([{ harness: "claude" }, { harness: "codex" }]);
+  });
+});
 
 macTest("packages the menu bar app and LaunchAgent under the prefix", async () => {
   await withPackage(async ({ prefix, opt }) => {
@@ -192,14 +267,7 @@ macTest("the bundled full refresh writes history and SQLite locks outside the re
   await withPackage(async ({ directory, prefix, opt }) => {
     const env = collectorEnv(directory);
     await writeClaudeSnapshot(env.HOME);
-    const sessions = join(env.CODEX_HOME, "sessions");
-    await mkdir(sessions, { recursive: true });
-    await writeFile(join(sessions, "codex.jsonl"), JSON.stringify({
-      timestamp: new Date().toISOString(),
-      payload: { rate_limits: { primary: {
-        used_percent: 27, window_minutes: 300, resets_at: Math.floor(Date.now() / 1000) + 3600,
-      } } },
-    }) + "\n");
+    await writeCodexSnapshot(env.CODEX_HOME);
     const entries = (await readdir(prefix, { recursive: true })).sort();
     const modes = new Map<string, number>();
     try {
@@ -239,7 +307,7 @@ macTest("the bundled full refresh writes history and SQLite locks outside the re
       const cursor = Bun.spawnSync([...command, "--only", "cursor"], { cwd: prefix, env });
       expect(cursor.exitCode).toBe(2);
       expect(cursor.stdout.toString()).toBe("");
-      expect(cursor.stderr.toString()).toContain("Usage:");
+      expect(cursor.stderr.toString()).toBe("harness-gauge: cursor isn't supported in this version. Use --only claude or --only codex.\n");
       expect((await readdir(prefix, { recursive: true })).sort()).toEqual(entries);
     } finally {
       for (const [path, mode] of modes) await chmod(path, mode);

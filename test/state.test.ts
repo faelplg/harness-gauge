@@ -46,7 +46,7 @@ describe("terminal output", () => {
       const usage = await run(["--bogus"]);
       expect(usage.code).toBe(2);
       expect(usage.stdout + usage.stderr).not.toContain("\x1b");
-      expect(usage.stderr).toContain("Usage: bun src/cli.ts");
+      expect(usage.stderr).toContain("Usage: harness-gauge");
     } finally {
       await rm(home, { recursive: true, force: true });
     }

@@ -1101,7 +1101,9 @@ describe("cursor", () => {
     });
     expect(await child.exited).toBe(2);
     expect(await new Response(child.stdout).text()).toBe("");
-    expect(await new Response(child.stderr).text()).toContain("claude, codex");
+    expect(await new Response(child.stderr).text()).toBe(
+      "harness-gauge: cursor isn't supported in this version. Use --only claude or --only codex.\n",
+    );
   });
 });
 

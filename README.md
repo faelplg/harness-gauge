@@ -123,7 +123,7 @@ Harness Gauge has no server or telemetry. Its sources use the following local da
 - **Claude Code shows "No Claude Code usage recorded yet".** Check that `claude plugin list` shows `quota-pill@quota-pill` as enabled (or that `CLAUDE_CODE_PLUGIN_DIRS` points to the plugin), then send a message in Claude Code. On an API key instead of a Pro or Max plan there are no plan windows to show. Organizations that allow only managed mods block the plugin.
 - **"bun not found".** The pill looks for Bun in `~/.bun/bin`, Homebrew, `/usr/local/bin`, and Nix profiles. Install it in one of those places.
 - **"Cannot locate the collector".** The Homebrew service sets `QUOTA_PILL_ROOT` to its installation prefix. From a checkout the app finds `src/cli.ts` by walking up from its executable. If you run a copy outside the checkout, set `QUOTA_PILL_ROOT` to the project root.
-- **To see raw data**, run `bun start` in the checkout. It prints the same JSON the pill reads.
+- **To see raw data**, run `bun start` in the checkout. It prints the same JSON the pill reads. A Homebrew HEAD build also provides `harness-gauge --help` to list the available command options.
 
 ## Development
 

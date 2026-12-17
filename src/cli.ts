@@ -4,20 +4,23 @@ import { adapters, collectWithPace } from "./collect.ts";
 import type { HarnessId } from "./types.ts";
 
 const HARNESSES = adapters.map((a) => a.harness);
+const UNSUPPORTED_HARNESSES = ["antigravity", "copilot", "cursor"];
 
-const USAGE = `Usage: bun src/cli.ts [--only <harness>] [--force] [--no-alerts]
+const HELP = `Usage: harness-gauge [--only <harness>] [--no-alerts] [--force]
 
-  Prints normalized source reports as JSON and notifies when a quota crosses
-  80% or 95%.
+Reads Claude Code and Codex usage, prints it as JSON, and sends a
+notification when a limit crosses 80% or 95%.
 
-  --only <harness>  Queries only this harness (${HARNESSES.join(", ")}); can be repeated.
-                    A partial refresh sends no notifications, like --no-alerts
-  --force           Accepted for compatibility. Currently has no effect.
-  --no-alerts       Sends no notifications and does not change alert state
+  --only <harness>  Read only this tool (claude, codex); can be repeated.
+                    A partial read sends no notifications.
+  --no-alerts       Send no notifications and leave alert state unchanged.
+  --force           Kept for compatibility; has no effect.
+  -h, --help        Show this help.
 
-  Each full run also adds its readings to a short history (the last hour for
-  5-hour limits, the last day for weekly ones) that the pace forecast uses.
-  A partial refresh reads it but does not write it.`;
+Each full run also saves its readings to a short history (the last hour
+for 5-hour limits, the last day for weekly ones) that the pace forecast
+uses. A partial read uses that history but doesn't save to it.
+`;
 
 async function main(argv: string[]): Promise<number> {
   let values;
@@ -28,18 +31,27 @@ async function main(argv: string[]): Promise<number> {
         only: { type: "string", multiple: true },
         force: { type: "boolean" },
         "no-alerts": { type: "boolean" },
+        help: { type: "boolean", short: "h" },
       },
     }));
   } catch {
-    console.error(USAGE);
+    process.stderr.write(HELP);
     return 2;
   }
-  const only = values.only as HarnessId[] | undefined;
-  if (only?.some((h) => !HARNESSES.includes(h))) {
-    console.error(USAGE);
+  if (values.help) {
+    process.stdout.write(HELP);
+    return 0;
+  }
+  const invalid = values.only?.find((h) => !HARNESSES.includes(h as HarnessId));
+  if (invalid !== undefined) {
+    const reason = UNSUPPORTED_HARNESSES.includes(invalid)
+      ? `${invalid} isn't supported in this version`
+      : `unknown tool ${JSON.stringify(invalid)}`;
+    console.error(`harness-gauge: ${reason}. Use --only claude or --only codex.`);
     return 2;
   }
 
+  const only = values.only as HarnessId[] | undefined;
   const now = new Date();
   const reports = await collectWithPace(now, {
     only, force: values.force,
