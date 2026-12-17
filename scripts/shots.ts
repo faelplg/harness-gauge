@@ -9,6 +9,16 @@ import { join, resolve } from "node:path";
 export const panelStates = ["lasts", "runs-out", "reached", "old-data", "error", "loading", "empty"] as const;
 export const barBackgrounds = ["ffffff", "ececec", "d6d6d6", "000000", "1f1f22", "3a3a3a"] as const;
 
+/**
+ * Every PNG the command writes: each panel state in light, dark and Increase
+ * Contrast, and the item in each state on each bar background. The end to end
+ * test checks this list against the PNGs the Swift renderer writes.
+ */
+export const shotFiles: readonly string[] = panelStates.flatMap((state) => [
+  `panel-${state}-light.png`, `panel-${state}-dark.png`, `panel-${state}-increase-contrast.png`,
+  ...barBackgrounds.map((hex) => `menubar-${state}-${hex}.png`),
+]);
+
 const usage = "Usage: bun run shots <PR> <SHA> [outDir]";
 
 export interface ShotsArgs { pr: number; sha: string; outDir: string }
@@ -44,15 +54,7 @@ export function manifestFiles(manifest: unknown): string[] | undefined {
 export function checkShots(entries: string[], manifest: unknown): string[] {
   const problems: string[] = [];
   const pngs = entries.filter((e) => e.endsWith(".png")).sort();
-  for (const state of panelStates) {
-    for (const theme of ["light", "dark"]) {
-      if (!pngs.includes(`panel-${state}-${theme}.png`)) problems.push(`missing panel-${state}-${theme}.png`);
-    }
-    if (!pngs.includes(`panel-${state}-increase-contrast.png`)) problems.push(`missing panel-${state}-increase-contrast.png`);
-    for (const hex of barBackgrounds) {
-      if (!pngs.includes(`menubar-${state}-${hex}.png`)) problems.push(`missing menubar-${state}-${hex}.png`);
-    }
-  }
+  for (const name of shotFiles.filter((n) => !pngs.includes(n))) problems.push(`missing ${name}`);
   const listed = manifestFiles(manifest);
   if (!listed) {
     problems.push("manifest.json has no files list");
@@ -68,22 +70,23 @@ export function checkShots(entries: string[], manifest: unknown): string[] {
 /** Written before rendering and removed once the folder is complete, so a run that stopped halfway is known as ours. */
 export const inProgressMarker = ".shots-in-progress";
 
-/** A file name the shots write: flat, no folder, never "..". */
-const shotName = /^(panel|menubar)-[a-z0-9-]+\.png$/;
+/** The PNG names the command writes; no other name is ever ours. */
+const isShotFile = (name: string) => shotFiles.includes(name);
 
 /** The PNGs a manifest of this command lists, or undefined if it is not one (another tool's, or corrupt). */
 export function ownManifestFiles(manifest: unknown): string[] | undefined {
   const m = manifest as { pr?: unknown; sha?: unknown; fixtureNow?: unknown } | null;
   if (typeof m?.pr !== "number" || typeof m.sha !== "string" || typeof m.fixtureNow !== "string") return undefined;
   const files = manifestFiles(manifest);
-  return files?.every((f) => shotName.test(f)) ? files : undefined;
+  return files?.every(isShotFile) ? files : undefined;
 }
 
 /**
  * The files of an earlier run in `dir`, to remove before rendering again;
  * read-only. A folder that does not exist or is empty has none. Ours are a
  * manifest.json of this command and the PNGs it lists, or, after a run that
- * stopped halfway, the in-progress marker and shot PNGs. Anything else, or
+ * stopped halfway, the in-progress marker and PNGs of the plan (`shotFiles`).
+ * Any other name, even a PNG that looks like a shot, or
  * anything that is not a regular file, stops the command: it never deletes
  * what it did not write.
  */
@@ -103,7 +106,7 @@ export async function earlierRun(dir: string): Promise<string[]> {
   const interrupted = names.includes(inProgressMarker);
   const owned = (name: string) =>
     (manifest !== undefined && (name === "manifest.json" || manifest.includes(name)))
-    || (interrupted && (name === inProgressMarker || shotName.test(name)));
+    || (interrupted && (name === inProgressMarker || isShotFile(name)));
   const foreign = entries.filter((e) => !e.isFile() || !owned(e.name)).map((e) => e.name);
   if (foreign.length > 0) {
     throw new Error(`${dir} holds files this command did not write (${foreign.sort().join(", ")}). Pick an empty folder.`);

@@ -1,18 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  barBackgrounds, checkShots, clearEarlierRun, defaultOutDir, earlierRun, inProgressMarker, panelStates, parseShotsArgs, shots,
+  checkShots, clearEarlierRun, defaultOutDir, earlierRun, inProgressMarker, panelStates, parseShotsArgs, shots, shotFiles,
 } from "../scripts/shots.ts";
 
 const sha = "0123456789abcdef0123456789abcdef01234567";
 
 /** Every file name the done-check of #48 requires. */
-const complete = panelStates.flatMap((s) => [
-  `panel-${s}-light.png`, `panel-${s}-dark.png`, `panel-${s}-increase-contrast.png`,
-  ...barBackgrounds.map((hex) => `menubar-${s}-${hex}.png`),
-]);
+const complete = [...shotFiles];
 const manifestOf = (names: string[]) =>
   ({ pr: 47, sha, fixtureNow: "2026-12-14T12:00:00Z", files: names.map((file) => ({ file })) });
 
@@ -154,6 +151,7 @@ describe("clearing an earlier run", () => {
     ["a non-PNG", "notes.txt"],
     ["a path into a subfolder", "sub/panel-lasts-light.png"],
     ["a path out of the folder", "../panel-lasts-light.png"],
+    ["a PNG named like a shot but outside the plan", "panel-notes.png"],
   ])("refuses a shots-shaped manifest that lists %s", async (_, listed) => {
     const dir = await folder({ "notes.txt": "keep", "manifest.json": JSON.stringify(manifestOf([listed])) });
     try {
@@ -213,6 +211,50 @@ describe("clearing an earlier run", () => {
       await expectRefusedUntouched(dir, "notes.txt");
     } finally {
       await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("a run that stopped halfway", () => {
+  const head = async () => (await new Response(Bun.spawn(["git", "rev-parse", "HEAD"], { stdout: "pipe" }).stdout).text()).trim();
+
+  test("a PNG named like a shot but outside the plan is not ours: refused before the build, left intact", async () => {
+    const dir = await folder({ [inProgressMarker]: "47", "panel-lasts-light.png": "x", "panel-notes.png": "keep" });
+    let built = false;
+    try {
+      await expect(shots({ pr: 47, sha: await head(), outDir: dir }, async () => { built = true; return ""; }))
+        .rejects.toThrow("panel-notes.png");
+      expect(built).toBe(false);
+      await expectRefusedUntouched(dir, "panel-notes.png");
+      expect(await readFile(join(dir, "panel-notes.png"), "utf8")).toBe("keep");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("with only names of the plan, its files are cleared and the run replaces them", async () => {
+    const root = await scratch();
+    try {
+      const outDir = join(root, "out");
+      // What an interrupted run leaves: the marker and some of the plan's PNGs, no manifest.
+      await mkdir(outDir);
+      await writeFile(join(outDir, inProgressMarker), "47");
+      for (const name of complete.slice(0, 20)) await writeFile(join(outDir, name), "old");
+      // A stand-in for the app binary: copies a complete set of shots into the output folder.
+      const fresh = join(root, "fresh");
+      await mkdir(fresh);
+      for (const name of complete) await writeFile(join(fresh, name), "new");
+      await writeFile(join(fresh, "manifest.json"), JSON.stringify(manifestOf(complete)));
+      const binary = join(root, "render.sh");
+      await writeFile(binary, `#!/bin/sh\ncp "${fresh}"/* "$2"/\n`);
+      await chmod(binary, 0o755);
+
+      expect(await shots({ pr: 47, sha: await head(), outDir }, async () => binary)).toEqual([]);
+      const names = (await readdir(outDir)).sort();
+      expect(names).toEqual([...complete, "manifest.json"].sort());
+      for (const name of complete) expect(await readFile(join(outDir, name), "utf8")).toBe("new");
+    } finally {
+      await rm(root, { recursive: true, force: true });
     }
   });
 });
