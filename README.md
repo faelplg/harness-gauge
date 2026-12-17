@@ -160,7 +160,7 @@ For a pull request that changes the UI, check out its head commit and run this o
 - `menubar-<state>-<hex>.png`: the item in each state on the 6 menu bar backgrounds of AC-G11 (`ffffff`, `ececec`, `d6d6d6`, `000000`, `1f1f22`, `3a3a3a`).
 - `manifest.json`: the PR, the sha, and every PNG with its state, theme and sha256.
 
-Two runs on the same commit write the same bytes on the same Mac: the clock is the fixture's, and the scale, locale and time zone are fixed. Another macOS version can draw the system font differently. The command runs only when someone asks for it: no LLM or harness call, no loop, no schedule, nothing in CI. It refuses a folder that holds files it did not write.
+Two runs on the same commit write the same bytes on the same Mac: the clock is the fixture's, and the scale, locale and time zone are fixed. Another macOS version can draw the system font differently. The renderer behind SwiftUI's `ImageRenderer` keeps a private cache that moves text edges by 1-4/255 after 2-3 renders of the same content, so the command draws every shot once and discards it, draws and writes each shot once, then draws everything again and fails without a manifest if any shot changed. The command runs only when someone asks for it: no LLM or harness call, no loop, no schedule, nothing in CI. It refuses a folder that holds files it did not write.
 
 Known limitation: the images show no real menu bar (a flat colour stands in for it) and no panel shadow.
 

@@ -87,52 +87,54 @@ struct ShotsTests {
         #expect((manifest["limitations"] as? String)?.contains("no panel shadow") == true)
     }
 
-    /// ImageRenderer's first renders of a view in a process differ slightly by
-    /// what was drawn before; a shot keeps only the settled render, so drawing
-    /// the plan in reverse order gives the same bytes as the command's order.
+    /// The renderer's cache draws a view's first renders in a process slightly
+    /// differently; a shot drawn on its own gets the command's warmup pass, so
+    /// drawing every shot alone, in reverse order and before the command runs,
+    /// gives the bytes the command writes.
     @Test func aShotDoesNotDependOnWhatWasRenderedBefore() throws {
         let fixture = try fixture()
         let dir = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
+        let alone = try Shots.plan.reversed().map { ($0.file, try Shots.png($0, fixture: fixture)) }
         try Shots.render(fixture, pr: 47, sha: String(repeating: "a", count: 40), to: dir)
-        var differing: [String] = []
-        for shot in Shots.plan.reversed() {
-            if try Shots.png(shot, fixture: fixture) != Data(contentsOf: dir.appendingPathComponent(shot.file)) {
-                differing.append(shot.file)
-            }
-        }
+        let differing = try alone.filter { file, png in png != (try Data(contentsOf: dir.appendingPathComponent(file))) }.map(\.0)
         #expect(differing.isEmpty, "\(differing)")
     }
 
-    /// Feeds `settle` a fixed sequence of renders, one letter per render.
-    private func settle(_ sequence: String, warmup: Int = Shots.warmup) throws -> String {
-        var renders = sequence.map { Data(String($0).utf8) }.makeIterator()
-        return String(decoding: try Shots.settle({ renders.next() }, name: "test", warmup: warmup), as: UTF8.self)
-    }
+    /// The check pass: a shot that draws different bytes after it was written
+    /// fails the run, names the shot, and leaves no manifest, not even one
+    /// from an earlier run.
+    @Test func aShotThatChangesBeforeTheCheckFailsTheRunAndLeavesNoManifest() throws {
+        let fixture = try fixture()
+        let dir = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let manifest = dir.appendingPathComponent("manifest.json")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: manifest)
+        let flaky = "panel-error-dark.png"
+        var draws: [String: Int] = [:]
+        // Draws a shot's name; the flaky shot draws something else from its third draw, the check pass.
+        let draw: Shots.Draw = { shot in
+            draws[shot.file, default: 0] += 1
+            return Data((shot.file == flaky && draws[shot.file]! >= 3 ? "changed" : shot.file).utf8)
+        }
+        do {
+            try Shots.render(fixture, pr: 47, sha: String(repeating: "a", count: 40), to: dir, draw: draw)
+            Issue.record("the run passed although \(flaky) changed")
+        } catch CollectorError.failed(let message) {
+            #expect(message.contains(flaky), "\(message)")
+            #expect(!message.contains("panel-error-light.png"), "\(message)")
+        }
+        #expect(!FileManager.default.fileExists(atPath: manifest.path), "a manifest is left after a failed check")
+        // Every shot was drawn three times: warmup, write, check. Never more.
+        #expect(Set(draws.values) == [3], "\(draws)")
 
-    @Test func settleKeepsTheRenderAfterTheWarmup() throws {
-        // The warmup itself repeats, then the settled render follows.
-        #expect(try settle("XXYYY", warmup: 2) == "Y")
-        #expect(try settle("XXXYYY") == "Y")
-        // The bar's real pattern: three warmup renders, then the settled one.
-        #expect(try settle("DDDFFF") == "F")
-        // A second candidate that has not repeated yet may replace the first.
-        #expect(try settle("WWWABBB") == "B")
-    }
-
-    @Test func settleFailsOnARenderThatFlips() {
-        #expect(throws: CollectorError.self) { try settle("ABABAA", warmup: 0) }
-        #expect(throws: CollectorError.self) { try settle("ABABAA") }
-        // Changing after two identical renders is a failure, not a new candidate.
-        #expect(throws: CollectorError.self) { try settle("WWWYYZZZ") }
-    }
-
-    @Test func settleFailsWithoutEnoughRenders() {
-        // Never three in a row within the cap of eight renders.
-        #expect(throws: CollectorError.self) { try settle("WWWABCDE") }
-        // The renderer gives nothing.
-        #expect(throws: CollectorError.self) { try settle("") }
-        #expect(throws: CollectorError.self) { try settle("WWWYY") }
+        // The same drawing without the change passes and writes the manifest.
+        draws = [:]
+        let steady: Shots.Draw = { shot in Data(shot.file.utf8) }
+        let written = try Shots.render(fixture, pr: 47, sha: String(repeating: "a", count: 40), to: dir, draw: steady)
+        #expect(written == Shots.plan.map(\.file))
+        #expect(FileManager.default.fileExists(atPath: manifest.path))
     }
 
     /// AC8: the Increase Contrast pass is really drawn with Increase Contrast.
