@@ -86,4 +86,6 @@ export const scenarios = [
   ] },
 ].map((s) => ({ lastAttempt: s.loading ? undefined : minutesAgo(1), ...s }));
 
-export const notification = formatAlert("Claude Code", 82, inMinutes(130), now);
+export const notification = formatAlert("Claude Code", "fiveHour", 80, {
+  usedPct: 82, resetsAt: inMinutes(130),
+}, now);
