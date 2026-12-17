@@ -22,11 +22,21 @@ if (!collector.success) throw new AggregateError(collector.logs, "Could not bund
 
 const macos = join(prefix, app, "Contents", "MacOS");
 const libexec = join(prefix, "libexec");
+const bin = join(prefix, "bin");
 await mkdir(macos, { recursive: true });
 await mkdir(libexec, { recursive: true });
+await mkdir(bin, { recursive: true });
 await copyFile(binary, join(prefix, executablePath));
 await chmod(join(prefix, executablePath), 0o755);
 await symlink(resolve(bun), join(libexec, "bun"));
+
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\"'\"'")}'`;
+}
+
+await writeFile(join(bin, "harness-gauge"), `#!/bin/sh
+exec ${shellQuote(join(root, "libexec", "bun"))} ${shellQuote(join(root, "src", "cli.ts"))} "$@"
+`, { mode: 0o755 });
 
 function xml(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");

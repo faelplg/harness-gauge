@@ -62,7 +62,16 @@ class HarnessGauge < Formula
     ENV["HOME"] = testpath.to_s
     ENV["XDG_CACHE_HOME"] = (testpath/"cache").to_s
     ENV["CODEX_HOME"] = (testpath/"codex").to_s
-    output = shell_output("#{bun.to_s.shellescape} #{cli.to_s.shellescape} --no-alerts")
+    # The pinned stable source predates the public CLI.
+    if head?
+      command = bin/"harness-gauge"
+      assert_predicate command, :executable?
+      refute_predicate bin/"quota-pill", :exist?
+      assert_match(/^Usage: harness-gauge /, shell_output("#{command.to_s.shellescape} --help"))
+      output = shell_output("#{command.to_s.shellescape} --no-alerts")
+    else
+      output = shell_output("#{bun.to_s.shellescape} #{cli.to_s.shellescape} --no-alerts")
+    end
     assert_equal %w[claude codex], JSON.parse(output).map { |report| report.fetch("harness") }
   end
 end
