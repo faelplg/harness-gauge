@@ -2,6 +2,8 @@ class HarnessGauge < Formula
   desc "Monitor Claude Code and Codex quotas in the macOS menu bar"
   homepage "https://github.com/faelplg/harness-gauge"
   license "MIT"
+  url "https://github.com/faelplg/harness-gauge/archive/refs/tags/v1.0.0.tar.gz"
+  sha256 "a7b9941c3781cb10d32aa35b93df97fb9a5a11d5b0234bb90f70acbe62c5dd01"
   head "https://github.com/faelplg/harness-gauge.git", branch: "main"
 
   depends_on "bun"
