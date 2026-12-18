@@ -17,6 +17,8 @@ class Formula
   def self.homepage(*); end
   def self.version(*); end
   def self.license(*); end
+  def self.url(*); end
+  def self.sha256(*); end
   def self.head(*); end
   def self.depends_on(*); end
   def self.service; end
