@@ -22,23 +22,21 @@ You only need the harnesses you actually use. A tool without recorded usage show
 
 ### Homebrew
 
-There is no stable version yet: until the next release tag, the formula installs only the latest `main` with `--HEAD`.
-
 If you already run Harness Gauge from a checkout, run `bun run uninstall-gauge` there before switching to Homebrew.
 
 ```sh
 brew tap faelplg/harness-gauge https://github.com/faelplg/harness-gauge
-brew install --HEAD faelplg/harness-gauge/harness-gauge
+brew install faelplg/harness-gauge/harness-gauge
 brew services start harness-gauge
 ```
 
 Homebrew installs Bun and builds the app from source on your Mac, so the app bundle carries no download quarantine flag. Leave macOS Gatekeeper enabled. Start the service as your logged-in user so the item appears in your menu bar and starts at login.
 
-To upgrade to the latest `main`, then restart the running app:
+Upgrade to the latest stable release and restart the running app.
 
 ```sh
 brew update
-brew upgrade --fetch-HEAD harness-gauge
+brew upgrade harness-gauge
 brew services restart harness-gauge
 ```
 
@@ -48,6 +46,8 @@ To uninstall, stop the service first. This unloads the LaunchAgent and removes i
 brew services stop harness-gauge &&
   brew uninstall harness-gauge
 ```
+
+Using Harness Gauge? Tell us in [I'm using Harness Gauge](https://github.com/faelplg/harness-gauge/issues/55).
 
 ### From a checkout
 
