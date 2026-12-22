@@ -47,8 +47,6 @@ brew services stop harness-gauge &&
   brew uninstall harness-gauge
 ```
 
-Using Harness Gauge? Tell us in [I'm using Harness Gauge](https://github.com/faelplg/harness-gauge/issues/55).
-
 ### From a checkout
 
 ```sh
