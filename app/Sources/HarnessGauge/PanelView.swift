@@ -5,7 +5,7 @@ let panelWidth: CGFloat = 352
 let panelRadius: CGFloat = 12
 
 /// Focus identity of a limit row.
-private func rowID(_ tool: Tool, _ kind: LimitKind) -> String { "\(tool.rawValue)-\(kind.rawValue)" }
+private func rowID(_ tool: Tool, _ id: String) -> String { "\(tool.rawValue)-\(id)" }
 
 /// What the live panel needs besides the store: the theme of the menu bar item,
 /// a counter that moves focus into the panel each time it opens, and whether
@@ -132,7 +132,7 @@ struct PanelContent: View {
 
     private var firstRowID: String? {
         for status in tools {
-            if let row = PanelText.rows(status, now: now).first { return rowID(status.tool, row.kind) }
+            if let row = PanelText.rows(status, now: now).first { return rowID(status.tool, row.id) }
         }
         return nil
     }
@@ -327,7 +327,7 @@ private struct ToolSection<FocusValue: Hashable>: View {
                 // The system effect is disabled outside `.focusable()`, which
                 // reads it: inside LimitRow it did not reach, and the blue
                 // system ring drew instead of the custom one (AC-G14).
-                let id = focusValue(rowID(status.tool, row.kind))
+                let id = focusValue(rowID(status.tool, row.id))
                 LimitRow(row: row, theme: theme, isFocused: focus.wrappedValue == id)
                     .focusable()
                     .focusEffectDisabled()
@@ -360,7 +360,7 @@ private struct LimitRow: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 GlyphView(kind: row.glyph, color: tint.color)
-                Text(row.kind.title)
+                Text(row.title)
                     .font(Typography.primary)
                     .foregroundStyle(theme.text.color)
                     .captureRegion("\(row.accessibilityLabel): label", theme.text)

@@ -106,31 +106,60 @@ enum LimitKind: Int, Comparable, Sendable {
     var phrase: String { self == .fiveHour ? "5-hour limit" : "weekly limit" }
 }
 
-/// The tools the v1 app shows, always in this order. Anything else the
-/// collector returns is ignored.
+/// The tools the app recognizes, in display order.
 enum Tool: String, CaseIterable, Identifiable, Sendable {
-    case claude, codex
+    case claude, codex, copilot, cursor
+
+    static let legacy: [Self] = [.claude, .codex]
+    var usesLegacyLimits: Bool { Self.legacy.contains(self) }
 
     var id: String { rawValue }
 
-    var name: String { self == .claude ? "Claude Code" : "Codex" }
+    var name: String {
+        switch self {
+        case .claude: "Claude Code"
+        case .codex: "Codex"
+        case .copilot: "Copilot"
+        case .cursor: "Grok Build"
+        }
+    }
 }
 
 struct Limit: Equatable, Identifiable, Sendable {
-    let kind: LimitKind
+    let id: String
+    let kind: LimitKind?
+    let label: String
+    let detail: String?
     /// % used, clamped to 0...100.
-    let pct: Double
+    let pct: Double?
     let resetsAt: Date?
+    let windowMinutes: Int?
+    let creditBalance: Bool?
     /// The collector's forecast; nil when it sent none (no history, no reset time).
-    var pace: Pace? = nil
+    let pace: Pace?
 
-    var id: LimitKind { kind }
+    init(window: QuotaWindow, kind: LimitKind? = nil) {
+        id = kind.map { String($0.rawValue) } ?? window.id
+        self.kind = kind
+        label = window.label
+        detail = window.detail
+        pct = window.usedPct.flatMap { $0.isFinite ? min(100, max(0, $0)) : nil }
+        resetsAt = window.resetsAt
+        windowMinutes = window.windowMinutes
+        creditBalance = window.creditBalance
+        pace = window.pace
+    }
 
-    /// The forecast's state. 100% used is reached whatever the forecast says
-    /// (a reported fact); without a forecast, the plain % decides.
+    var title: String { kind?.title ?? label }
+    var phrase: String { kind?.phrase ?? label }
+    var pctText: String? { pct.map(Format.pct) }
+    var forecast: Pace? { kind == nil ? nil : pace }
+
+    /// Legacy limits use the forecast below 100%; generic windows use plain %.
     var state: QuotaState {
+        guard let pct else { return .lasts }
         if pct >= QuotaState.reachedAt { return .reached }
-        if let pace, pace.state != .reached { return pace.state }
+        if let forecast, forecast.state != .reached { return forecast.state }
         return QuotaState(pct: pct)
     }
 
@@ -138,7 +167,8 @@ struct Limit: Equatable, Identifiable, Sendable {
     /// forecast. The meter decides on its own whether a dashed segment fits
     /// between the fill and it, and draws the end mark whenever it passes 1.
     var projection: Double? {
-        guard state != .reached, let pace, pace.basis == .pace, let projected = pace.projectedPct else { return nil }
+        guard state != .reached, let forecast, forecast.basis == .pace,
+              let projected = forecast.projectedPct else { return nil }
         return projected / 100
     }
 }
@@ -169,7 +199,7 @@ struct ToolStatus: Equatable, Identifiable, Sendable {
 
     var id: Tool { tool }
 
-    /// The limits of a current or old reading, 5-hour first.
+    /// The limits of a current or old reading in display order.
     var limits: [Limit] {
         switch data {
         case .current(let limits, _), .old(let limits, _): limits
@@ -182,9 +212,16 @@ struct ToolStatus: Equatable, Identifiable, Sendable {
         !limits.contains { $0.kind == .fiveHour } && limits.contains { $0.kind == .weekly }
     }
 
-    /// The limit the menu bar shows: the 5-hour limit, or the weekly one when there is none.
+    /// Legacy tools prefer the 5-hour limit. Extra takes over when included usage is exhausted.
     var barLimit: Limit? {
-        limits.first { $0.kind == .fiveHour } ?? limits.first { $0.kind == .weekly }
+        let eligible = limits.filter { $0.creditBalance != true }
+        if tool.usesLegacyLimits {
+            return eligible.first { $0.kind == .fiveHour } ?? eligible.first { $0.kind == .weekly }
+        }
+        let included = eligible.first { $0.id != "extra" }
+        let extra = eligible.first { $0.id == "extra" }
+        if let included, (included.pct ?? 0) < QuotaState.reachedAt { return included }
+        return extra ?? included
     }
 }
 
@@ -194,23 +231,35 @@ enum Status {
     /// so a reading that ages between collections turns old on screen.
     static let staleAfter: TimeInterval = 30 * 60
 
+    static func readingTime(of report: HarnessReport) -> Date? {
+        switch Tool(rawValue: report.harness) {
+        case .copilot, .cursor: report.dataAsOf ?? report.readAt
+        default: report.dataAsOf
+        }
+    }
+
     static func isOld(_ report: HarnessReport, now: Date) -> Bool {
-        guard report.status != .stale, let asOf = report.dataAsOf else { return true }
+        guard report.status != .stale, let asOf = readingTime(of: report) else { return true }
         return now.timeIntervalSince(asOf) > staleAfter
     }
 
-    /// The 5-hour and weekly limits of a report, told apart by window length.
+    /// Legacy windows are keyed and ordered by length; generic windows keep collector order.
     static func limits(of report: HarnessReport) -> [Limit] {
+        guard let tool = Tool(rawValue: report.harness) else { return [] }
+        if !tool.usesLegacyLimits {
+            var ids: Set<String> = []
+            return report.windows.filter { ids.insert($0.id).inserted }.map { Limit(window: $0) }
+        }
         var found: [LimitKind: Limit] = [:]
         for window in report.windows where window.creditBalance != true {
             guard let kind = LimitKind(minutes: window.windowMinutes), found[kind] == nil,
                   let pct = window.usedPct, pct.isFinite else { continue }
-            found[kind] = Limit(kind: kind, pct: min(100, max(0, pct)), resetsAt: window.resetsAt, pace: window.pace)
+            found[kind] = Limit(window: window, kind: kind)
         }
-        return found.values.sorted { $0.kind < $1.kind }
+        return found.keys.sorted().compactMap { found[$0] }
     }
 
-    /// One status per tool, always Claude Code then Codex.
+    /// Claude Code and Codex first, followed by any other reported tools.
     /// - Parameters:
     ///   - failure: Set when the last full refresh failed.
     ///   - lastAttempt: When the last full refresh finished. Until one has, a
@@ -222,9 +271,11 @@ enum Status {
         reports: [HarnessReport], now: Date, failure: String? = nil, lastAttempt: Date? = nil,
         lastReadings: [String: Date] = [:]
     ) -> [ToolStatus] {
-        Tool.allCases.map { tool in
-            ToolStatus(tool: tool, data: data(
-                for: tool, report: reports.first { $0.harness == tool.rawValue },
+        Tool.allCases.compactMap { tool in
+            let report = reports.first { $0.harness == tool.rawValue }
+            guard tool.usesLegacyLimits || report != nil else { return nil }
+            return ToolStatus(tool: tool, data: data(
+                for: tool, report: report,
                 now: now, failure: failure, lastAttempt: lastAttempt, lastReading: lastReadings[tool.rawValue]
             ))
         }
@@ -248,13 +299,14 @@ enum Status {
             return .notFound(message: report.message)
         case .ok, .stale:
             let limits = limits(of: report)
-            guard !limits.isEmpty else {
+            if tool.usesLegacyLimits, limits.isEmpty {
                 return .notFound(message: "\(tool.name) reports no 5-hour or weekly limit.")
             }
-            guard !isOld(report, now: now), let asOf = report.dataAsOf else {
-                return .old(limits, lastReading: report.dataAsOf)
+            let readingTime = readingTime(of: report)
+            guard !isOld(report, now: now), let readingTime else {
+                return .old(limits, lastReading: readingTime)
             }
-            return .current(limits, lastReading: asOf)
+            return .current(limits, lastReading: readingTime)
         }
     }
 }
@@ -282,7 +334,7 @@ enum Bar {
             case .loading: BarSegment(tool: status.tool, glyph: .loading, text: nil)
             case .current:
                 if let limit = status.barLimit {
-                    BarSegment(tool: status.tool, glyph: limit.state.glyph, text: Format.pct(limit.pct))
+                    BarSegment(tool: status.tool, glyph: limit.state.glyph, text: limit.pctText ?? "–")
                 } else {
                     BarSegment(tool: status.tool, glyph: .empty, text: "–")
                 }
@@ -306,8 +358,11 @@ enum Bar {
                 return "\(name), loading"
             case .current:
                 guard let limit = status.barLimit else { return "\(name), no usage found" }
+                guard let pct = limit.pctText else {
+                    return [name, limit.phrase, limit.detail].compactMap { $0 }.joined(separator: ", ")
+                }
                 let forecast = Forecast.itemPhrase(limit, now: now).map { "\($0), " } ?? ""
-                return "\(name), \(limit.kind.phrase), \(Format.pct(limit.pct)) used, \(limit.state.phrase), \(forecast)"
+                return "\(name), \(limit.phrase), \(pct) used, \(limit.state.phrase), \(forecast)"
                     + (limit.resetsAt.map { Format.spokenResetsIn($0, now: now) } ?? Format.resetUnknown)
             case .old(_, let lastReading):
                 return "\(name), old data" + (lastReading.map { ", last reading \(Format.ago($0, now: now, spoken: true))" } ?? "")
@@ -325,7 +380,8 @@ enum Bar {
 
 /// One limit row in the panel.
 struct LimitRowModel: Equatable, Identifiable, Sendable {
-    let kind: LimitKind
+    let id: String
+    let title: String
     let glyph: GlyphKind
     let pctText: String
     let reason: String
@@ -336,8 +392,6 @@ struct LimitRowModel: Equatable, Identifiable, Sendable {
     let isOld: Bool
     let accessibilityLabel: String
     let accessibilityValue: String
-
-    var id: LimitKind { kind }
 }
 
 enum PanelText {
@@ -358,21 +412,21 @@ enum PanelText {
         case .current(let limits, _):
             return limits.map { limit in
                 let reason = Forecast.reason(limit, now: now)
+                let spoken = limit.pctText.map { "\(limit.state.phrase), \($0) used, \(reason.spoken)" } ?? reason.spoken
                 return LimitRowModel(
-                    kind: limit.kind, glyph: limit.state.glyph, pctText: Format.pct(limit.pct),
-                    reason: reason.text, fraction: limit.pct / 100, projection: limit.projection, isOld: false,
-                    accessibilityLabel: "\(name), \(limit.kind.phrase)",
-                    accessibilityValue: "\(limit.state.phrase), \(Format.pct(limit.pct)) used, \(reason.spoken)"
+                    id: limit.id, title: limit.title, glyph: limit.state.glyph, pctText: limit.pctText ?? "–",
+                    reason: reason.text, fraction: (limit.pct ?? 0) / 100, projection: limit.projection, isOld: false,
+                    accessibilityLabel: "\(name), \(limit.phrase)", accessibilityValue: spoken
                 )
             }
         case .old(let limits, _):
             // The age is on the tool's data-age line, once; the rows do not repeat it.
             return limits.map { limit in
                 LimitRowModel(
-                    kind: limit.kind, glyph: .old, pctText: Format.pct(limit.pct),
-                    reason: "", fraction: limit.pct / 100, isOld: true,
-                    accessibilityLabel: "\(name), \(limit.kind.phrase)",
-                    accessibilityValue: "old data, \(Format.pct(limit.pct)) used"
+                    id: limit.id, title: limit.title, glyph: .old, pctText: limit.pctText ?? "–",
+                    reason: "", fraction: (limit.pct ?? 0) / 100, isOld: true,
+                    accessibilityLabel: "\(name), \(limit.phrase)",
+                    accessibilityValue: limit.pctText.map { "old data, \($0) used" } ?? "old data"
                 )
             }
         default:
@@ -477,11 +531,14 @@ enum Forecast {
     static let estimatePassed = "earlier run-out estimate has passed"
 
     static func reason(_ limit: Limit, now: Date) -> Reason {
+        guard let usedPct = limit.pct else {
+            return Reason(text: limit.detail ?? "", spoken: limit.detail ?? "")
+        }
         let reset = limit.resetsAt.map { Format.resetsIn($0, now: now) } ?? Format.resetUnknown
         let spokenReset = limit.resetsAt.map { Format.spokenResetsIn($0, now: now) } ?? Format.resetUnknown
-        let pct = Format.pct(limit.pct)
+        let pct = Format.pct(usedPct)
         if limit.state == .reached { return Reason(text: "Limit reached · \(reset)", spoken: spokenReset) }
-        guard let pace = limit.pace else {
+        guard let pace = limit.forecast else {
             // No forecast from the collector: the plain % alone. VoiceOver already
             // reads the state and the %, so it hears the reset and, in attention,
             // that there is no run-out time.
@@ -490,7 +547,7 @@ enum Forecast {
             }
             return Reason(text: "\(pct) used · \(reset)", spoken: spokenReset)
         }
-        var (head, spokenHead) = outlook(pace, pct: limit.pct, now: now)
+        var (head, spokenHead) = outlook(pace, pct: usedPct, now: now)
         guard let pending = pace.pending else {
             if limit.state == .runsOut, pace.basis != .pace { spokenHead += ", \(noEstimate)" }
             return Reason(text: "\(head) · \(reset)", spoken: "\(spokenHead), \(spokenReset)")
@@ -538,7 +595,7 @@ enum Forecast {
     /// pending change.
     static func itemPhrase(_ limit: Limit, now: Date) -> String? {
         guard limit.state != .reached else { return nil }
-        guard let pace = limit.pace else { return limit.state == .runsOut ? noEstimate : nil }
+        guard let pace = limit.forecast else { return limit.state == .runsOut ? noEstimate : nil }
         if pace.pending == .runsOut {
             return "pace picked up, " + (pace.runsOutAt.map { "runs out in about \(spoken($0, now: now)) if the next reading agrees" }
                 ?? "\(noEstimate), glyph changes if the next reading agrees")

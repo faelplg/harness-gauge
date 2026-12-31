@@ -73,6 +73,7 @@ struct HarnessReport: Decodable, Identifiable, Equatable {
     let windows: [QuotaWindow]
     let message: String?
     let dataAsOf: Date?
+    let readAt: Date?
     let staleAge: String?
     /// Set by the collector on an error report when the source did not answer in time.
     let timedOut: Bool
@@ -88,7 +89,7 @@ struct HarnessReport: Decodable, Identifiable, Equatable {
 
 extension HarnessReport {
     private enum CodingKeys: String, CodingKey {
-        case harness, name, status, plan, windows, message, dataAsOf, staleAge, timedOut
+        case harness, name, status, plan, windows, message, dataAsOf, readAt, staleAge, timedOut
     }
 
     /// A malformed window makes the report invalid instead of failing the
@@ -108,8 +109,13 @@ extension HarnessReport {
         } catch {
             decoded = nil
         }
+        let validatesGenericWindows = Tool(rawValue: harness).map { !$0.usesLegacyLimits } ?? false
         let valid = decoded.flatMap { windows in
-            windows.allSatisfy { $0.map(Self.isUsable) ?? false } ? windows.compactMap { $0 } : nil
+            let valid = windows.allSatisfy { window in
+                guard let window else { return false }
+                return Self.isUsable(window, validatesGenericWindows: validatesGenericWindows)
+            }
+            return valid ? windows.compactMap { $0 } : nil
         }
         let malformed = valid == nil
         status = malformed ? .invalid : try c.decode(ReportStatus.self, forKey: .status)
@@ -119,6 +125,7 @@ extension HarnessReport {
             ? Self.invalidReading
             : try? c.decodeIfPresent(String.self, forKey: .message)
         dataAsOf = try? c.decodeIfPresent(Date.self, forKey: .dataAsOf)
+        readAt = try? c.decodeIfPresent(Date.self, forKey: .readAt)
         staleAge = try? c.decodeIfPresent(String.self, forKey: .staleAge)
         timedOut = (try? c.decodeIfPresent(Bool.self, forKey: .timedOut)) == true
     }
@@ -129,10 +136,12 @@ extension HarnessReport {
     /// A 5-hour or weekly window needs a real %: present, finite and not
     /// negative. Shown clamped, a negative or missing % would read as a current
     /// 0% (AC3). Over 100 stays valid (an exceeded limit, shown as 100%).
-    /// Credit balances and windows of unknown length keep their own rules.
-    static func isUsable(_ window: QuotaWindow) -> Bool {
-        guard window.creditBalance != true, LimitKind(minutes: window.windowMinutes) != nil else { return true }
-        guard let pct = window.usedPct else { return false }
+    /// Generic tools also validate the % on other windows when present.
+    static func isUsable(_ window: QuotaWindow, validatesGenericWindows: Bool = true) -> Bool {
+        guard window.creditBalance != true else { return true }
+        let requiresPct = LimitKind(minutes: window.windowMinutes) != nil
+        guard requiresPct || validatesGenericWindows else { return true }
+        guard let pct = window.usedPct else { return !requiresPct }
         return pct.isFinite && pct >= 0
     }
 }

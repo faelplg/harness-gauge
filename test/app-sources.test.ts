@@ -79,7 +79,7 @@ describe("type sizes (AC-G19)", () => {
   test.each([
     ["PanelView.swift", 'Text("Harness Gauge")', "title"],
     ["PanelView.swift", "Text(status.tool.name)", "primary"],
-    ["PanelView.swift", "Text(row.kind.title)", "primary"],
+    ["PanelView.swift", "Text(row.title)", "primary"],
     ["PanelView.swift", "Text(row.pctText)", "primary"],
     ["PanelView.swift", "Text(PanelText.emptyTitle)", "primary"],
     ["BarView.swift", "Text(text)", "bar"],

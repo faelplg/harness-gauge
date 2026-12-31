@@ -126,7 +126,7 @@ struct StatusTests {
         #expect(!tools[0].weeklyOnly)
         #expect(Bar.segments(tools)[1] == BarSegment(tool: .codex, glyph: .lasts, text: "22%"))
         let rows = PanelText.rows(status, now: now)
-        #expect(rows.map(\.kind) == [.weekly])
+        #expect(rows.map(\.title) == ["Weekly limit"])
         #expect(PanelText.weeklyOnlyLine(.codex) == "This Codex account has no 5-hour limit, so the menu bar shows the weekly limit.")
         #expect(Bar.accessibilityValue(tools, now: now).contains("Codex, weekly limit, 22% used, lasts until reset"))
     }
@@ -145,11 +145,10 @@ struct StatusTests {
         }
     }
 
-    @Test func onlyClaudeCodeAndCodexAppear() throws {
-        let cursor = try Fixture.report("cursor", windows: [Fixture.fiveHour(99)])
-        let tools = Fixture.tools([cursor, try Fixture.report("codex"), try Fixture.report()])
+    @Test func anUnrecognizedHarnessDoesNotAddATool() throws {
+        let unknown = try Fixture.report("antigravity", windows: [Fixture.fiveHour(99)])
+        let tools = Fixture.tools([unknown, try Fixture.report("codex"), try Fixture.report()])
         #expect(tools.map(\.tool) == [.claude, .codex])
-        #expect(Tool.allCases.map(\.name) == ["Claude Code", "Codex"])
     }
 
     @Test func dataStatesNeverShowAPercentageAsCurrent() throws {
