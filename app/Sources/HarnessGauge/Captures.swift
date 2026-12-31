@@ -193,7 +193,7 @@ enum Captures {
             for background in theme.barBackgrounds {
                 var cores: [Double] = []
                 var spread = 0
-                for tool in Tool.allCases {
+                for tool in Tool.legacy {
                     let view = LogoView(tool: tool, color: theme.barForeground.color)
                         .padding(2)
                         .background(background.color)
@@ -210,7 +210,7 @@ enum Captures {
         for appearance in Appearance.allCases {
             let theme = Theme(appearance: appearance, increaseContrast: false)
             let view = HStack(spacing: 8) {
-                ForEach(Tool.allCases) { LogoView(tool: $0, color: theme.barForeground.color) }
+                ForEach(Tool.legacy) { LogoView(tool: $0, color: theme.barForeground.color) }
             }
             .padding(8)
             .background(theme.barBackgrounds[1].color)

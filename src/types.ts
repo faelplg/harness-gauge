@@ -63,6 +63,8 @@ export interface HarnessReport {
   message?: string;
   /** When the underlying data was produced, if older than the fetch itself. */
   dataAsOf?: Date;
+  /** When the collector finished a successful read, used when dataAsOf is absent. */
+  readAt?: Date;
   /** Compact age of a stale reading, such as "6h" or "2d". */
   staleAge?: string;
   /** Set on an "error" report when the source did not answer in time, so the app can say so without reading the message. */
